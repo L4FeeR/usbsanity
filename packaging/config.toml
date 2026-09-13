@@ -1,0 +1,23 @@
+# USBSanity configuration. Install to /etc/usbsanity/config.toml
+# Every value here is a default -- delete a line and the built-in default applies.
+
+log_level = "INFO"
+socket_path = "/run/usbsanity/usbsanity.sock"
+
+[interceptor]
+# false = watch and report but never block. Start here.
+# true  = close the kernel gate; new devices arrive unauthorized.
+enforce = false
+
+# Devices already plugged in when the daemon starts can never be blocked.
+# Leave this on unless you are certain your keyboard is not USB.
+trust_preexisting = true
+
+# Empty = guard every controller. Name specific ones to limit scope, e.g.
+# buses = ["usb3", "usb4"]
+buses = []
+
+[sandbox]
+hid_capture_seconds = 12.0
+hid_idle_timeout = 3.0
+injection_wpm_threshold = 400.0

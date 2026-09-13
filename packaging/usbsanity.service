@@ -1,0 +1,26 @@
+[Unit]
+Description=USBSanity - USB device analysis and access control
+Documentation=https://github.com/l4feer/usbsanity
+# Start early, before the desktop session can auto-mount anything.
+DefaultDependencies=no
+After=systemd-udevd.service
+Before=basic.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/usbsanity watch --enforce
+# If the daemon dies, leave the bus usable rather than locked down.
+ExecStopPost=/usr/bin/usbsanity unlock
+Restart=on-failure
+RestartSec=2
+
+# Needs raw sysfs writes to /sys/bus/usb/devices/*/authorized
+ProtectSystem=strict
+ReadWritePaths=/sys/bus/usb/devices /var/lib/usbsanity /var/log/usbsanity /run/usbsanity
+RuntimeDirectory=usbsanity
+StateDirectory=usbsanity
+LogsDirectory=usbsanity
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

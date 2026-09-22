@@ -83,6 +83,29 @@ class DeviceState(str, Enum):
 
 
 @dataclass(slots=True)
+class UsbEndpoint:
+    """One endpoint descriptor: a data channel into or out of an interface."""
+
+    address: int
+    attributes: int
+    max_packet_size: int
+    interval: int
+
+    @property
+    def is_in(self) -> bool:
+        """Direction bit 7: 1 = device-to-host."""
+        return bool(self.address & 0x80)
+
+    @property
+    def transfer_type(self) -> str:
+        return ("control", "isochronous", "bulk", "interrupt")[self.attributes & 0x03]
+
+    @property
+    def is_interrupt(self) -> bool:
+        return (self.attributes & 0x03) == 0x03
+
+
+@dataclass(slots=True)
 class UsbInterface:
     """One interface descriptor, parsed out of the device's raw descriptors.
 
@@ -97,6 +120,11 @@ class UsbInterface:
     subclass: int
     protocol: int
     num_endpoints: int = 0
+    endpoints: list["UsbEndpoint"] = field(default_factory=list)
+    # Length the HID descriptor claims for its report descriptor. The report
+    # descriptor itself cannot be read while the device is unauthorized -- it
+    # only appears in sysfs once usbhid has bound to the interface.
+    hid_report_length: int = 0
 
     @property
     def class_name(self) -> str:
@@ -140,6 +168,38 @@ class UsbInterface:
 
 
 @dataclass(slots=True)
+class UsbConfiguration:
+    """One configuration descriptor and the interfaces it contains.
+
+    Nearly every device has exactly one. More than one is worth noticing: a
+    device can offer a harmless configuration and a second one that is not.
+    """
+
+    value: int                 # bConfigurationValue, what you write to switch to it
+    num_interfaces: int        # what the descriptor CLAIMS to contain
+    attributes: int
+    max_power_ma: int
+    interfaces: list[UsbInterface] = field(default_factory=list)
+
+    @property
+    def self_powered(self) -> bool:
+        return bool(self.attributes & 0x40)
+
+    @property
+    def remote_wakeup(self) -> bool:
+        return bool(self.attributes & 0x20)
+
+    @property
+    def interface_count_matches(self) -> bool:
+        """Does the claimed interface count match what is actually present?
+
+        Counting distinct interface numbers, since alternate settings of the
+        same interface are not separate interfaces.
+        """
+        return len({i.number for i in self.interfaces}) == self.num_interfaces
+
+
+@dataclass(slots=True)
 class UsbDevice:
     """A physical USB device as USBSanity sees it.
 
@@ -168,7 +228,13 @@ class UsbDevice:
     max_power_ma: int = 0
     num_configurations: int = 1
 
+    # Flattened interfaces of the active configuration -- the common case, and
+    # what the analyzer reads. Filled by M2; empty until then.
     interfaces: list[UsbInterface] = field(default_factory=list)
+    configurations: list[UsbConfiguration] = field(default_factory=list)
+    # Set when the descriptor blob could not be parsed. A device whose own
+    # descriptors are malformed is itself a finding, so this is not discarded.
+    profile_error: str | None = None
 
     authorized: bool = False
     state: DeviceState = DeviceState.DETECTED
@@ -202,6 +268,11 @@ class UsbDevice:
         return name or self.vid_pid
 
     # -- capability summary, used by the analyzer and the UI ---------------
+    @property
+    def profiled(self) -> bool:
+        """True once M2 has read the descriptors (successfully or not)."""
+        return bool(self.interfaces or self.configurations or self.profile_error)
+
     @property
     def is_composite(self) -> bool:
         """More than one distinct interface class = composite device."""

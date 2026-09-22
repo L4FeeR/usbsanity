@@ -57,6 +57,7 @@ def cmd_status(args: argparse.Namespace) -> int:
 def cmd_devices(args: argparse.Namespace) -> int:
     from .interceptor import connected_devices
     from .interceptor.monitor import basic_device
+    from .profiler import profile_device
 
     for path in connected_devices():
         dev = basic_device(path)
@@ -71,6 +72,17 @@ def cmd_devices(args: argparse.Namespace) -> int:
         print(f"  usb        {dev.usb_version}  {dev.speed} Mbps  "
               f"{dev.max_power_ma} mA  {dev.num_configurations} config(s)")
         print(f"  uid        {dev.uid}")
+        profile_device(dev)
+        print(f"  classes    {dev.class_summary}")
+        for cfg in dev.configurations:
+            print(f"  config {cfg.value}   {len(cfg.interfaces)} interface descriptor(s), "
+                  f"{cfg.max_power_ma} mA")
+            for iface in cfg.interfaces:
+                extra = f"  hid_report={iface.hid_report_length}B" if iface.hid_report_length else ""
+                print(f"    {C['dim']}{iface.describe()}  "
+                      f"endpoints={len(iface.endpoints)}{extra}{C['r']}")
+        if dev.profile_error:
+            print(f"  {C['red']}descriptor problem: {dev.profile_error}{C['r']}")
         print()
     return 0
 
@@ -113,6 +125,123 @@ def cmd_unlock(args: argparse.Namespace) -> int:
     return 0
 
 
+SEVERITY_COLOR = {
+    "critical": "red", "high": "red", "medium": "yel", "low": "blu", "info": "dim",
+}
+VERDICT_COLOR = {
+    "allow": "grn", "block": "red", "inspect": "yel", "prompt": "mag", "pending": "dim",
+}
+
+
+def _print_assessment(assessment) -> None:
+    """Render one assessment: the device, its score, and every reason."""
+    dev = assessment.device
+    verdict = assessment.verdict.value
+    tint = C[VERDICT_COLOR.get(verdict, "dim")]
+    bar = "#" * (assessment.score // 5)
+
+    print(f"{C['bold']}{dev.label}{C['r']}  {C['dim']}({dev.vid_pid} on {dev.devpath}){C['r']}")
+    print(f"  {tint}{verdict.upper():<8}{C['r']} score {assessment.score:>3}/100  "
+          f"{tint}{bar}{C['r']}")
+    print(f"  {C['dim']}{assessment.reason}{C['r']}")
+    print(f"  interfaces: {dev.class_summary or 'unknown'}")
+    for f in assessment.findings:
+        sev = str(f.severity)
+        stint = C[SEVERITY_COLOR.get(sev, "dim")]
+        print(f"    {stint}[{sev:<8}]{C['r']} +{f.weight:<3} {f.title}")
+        if f.attack:
+            print(f"               {C['dim']}ATT&CK: {', '.join(f.attack)}{C['r']}")
+    print()
+
+
+def cmd_scan(args: argparse.Namespace) -> int:
+    """Profile and analyse every connected device. Needs no root."""
+    from .analyzer import analyze
+    from .interceptor import connected_devices
+    from .interceptor.monitor import basic_device
+    from .profiler import profile_device
+
+    logmod.setup("WARNING")  # keep the report clean; findings are the output
+    devices = connected_devices()
+    if not devices:
+        print(f"{C['dim']}no USB devices connected{C['r']}")
+        return 0
+
+    print(f"{C['bold']}USBSanity — scan of {len(devices)} connected device(s){C['r']}\n")
+    worst = 0
+    for path in devices:
+        dev = basic_device(path)
+        if dev is None:
+            continue
+        assessment = analyze(profile_device(dev))
+        worst = max(worst, assessment.score)
+        _print_assessment(assessment)
+    return 1 if worst >= 70 else 0
+
+
+def cmd_simulate(args: argparse.Namespace) -> int:
+    """Run the analyzer against synthetic devices, including attack hardware.
+
+    This is how the detection is demonstrated without owning a Rubber Ducky,
+    and how the BadUSB rules stay testable with no hardware at all.
+    """
+    from .analyzer import analyze
+    from .analyzer.samples import SAMPLES
+
+    logmod.setup("WARNING")
+    if args.list:
+        for name, (_fn, desc) in SAMPLES.items():
+            print(f"  {C['bold']}{name:<12}{C['r']} {desc}")
+        return 0
+
+    chosen = [args.name] if args.name else list(SAMPLES)
+    unknown = [n for n in chosen if n not in SAMPLES]
+    if unknown:
+        print(f"{C['red']}unknown sample: {unknown[0]}{C['r']}", file=sys.stderr)
+        print(f"try: usbsanity simulate --list", file=sys.stderr)
+        return 1
+
+    print(f"{C['bold']}USBSanity — simulated devices{C['r']}\n")
+    for name in chosen:
+        builder, desc = SAMPLES[name]
+        print(f"{C['dim']}--- {name}: {desc} ---{C['r']}")
+        _print_assessment(analyze(builder()))
+    return 0
+
+
+def _set_authorization(devpath: str, allow: bool) -> int:
+    """Back `allow` and `block`: flip one device's authorization by hand."""
+    from .interceptor import Authorizer
+    from .interceptor.monitor import basic_device
+
+    logmod.setup("INFO")
+    if os.geteuid() != 0:
+        action = "allow" if allow else "block"
+        print(f"{C['red']}{action} needs root (sudo){C['r']}", file=sys.stderr)
+        return 1
+
+    path = Path("/sys/bus/usb/devices") / devpath
+    if not path.exists():
+        print(f"{C['red']}no such device: {devpath}{C['r']}", file=sys.stderr)
+        return 1
+    dev = basic_device(path)
+    if dev is None:
+        print(f"{C['red']}{devpath} is not a USB device node{C['r']}", file=sys.stderr)
+        return 1
+
+    authorizer = Authorizer(enforce=True)
+    ok = authorizer.authorize(dev) if allow else authorizer.deauthorize(dev)
+    return 0 if ok else 1
+
+
+def cmd_allow(args: argparse.Namespace) -> int:
+    return _set_authorization(args.devpath, allow=True)
+
+
+def cmd_block(args: argparse.Namespace) -> int:
+    return _set_authorization(args.devpath, allow=False)
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="usbsanity",
@@ -132,6 +261,23 @@ def build_parser() -> argparse.ArgumentParser:
                    help="actually gate the bus (root). Without it, observe only.")
     s.add_argument("-v", "--verbose", action="store_true")
     s.set_defaults(func=cmd_watch)
+
+    s = sub.add_parser("scan", help="profile and risk-score every connected device")
+    s.set_defaults(func=cmd_scan)
+
+    s = sub.add_parser("simulate",
+                       help="run the analyzer against synthetic attack devices")
+    s.add_argument("name", nargs="?", help="one sample name (default: all)")
+    s.add_argument("--list", action="store_true", help="list available samples")
+    s.set_defaults(func=cmd_simulate)
+
+    s = sub.add_parser("allow", help="authorize one held device (root)")
+    s.add_argument("devpath", help="port path, e.g. 4-2")
+    s.set_defaults(func=cmd_allow)
+
+    s = sub.add_parser("block", help="deauthorize one device (root)")
+    s.add_argument("devpath", help="port path, e.g. 4-2")
+    s.set_defaults(func=cmd_block)
 
     s = sub.add_parser("unlock", help="emergency: re-open every USB controller")
     s.set_defaults(func=cmd_unlock)

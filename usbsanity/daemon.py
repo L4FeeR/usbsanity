@@ -14,8 +14,10 @@ from types import FrameType
 from .core.config import Config, LOG_DIR
 from .core.events import Event, EventBus, Topic, bus as default_bus
 from .core.log import audit, get_logger
-from .core.models import UsbDevice
+from .core.models import Assessment, Severity, UsbDevice, Verdict
+from .analyzer import Analyzer
 from .interceptor import Authorizer, DeviceMonitor, require_root
+from .profiler import Profiler
 
 log = get_logger("daemon")
 
@@ -32,7 +34,13 @@ class Daemon:
         self._stop = threading.Event()
         self._released = False
 
-        self.bus.subscribe(Topic.DEVICE_DETECTED, self._on_detected)
+        # The pipeline, assembled by subscription rather than by calling into
+        # each other:  M1 detected -> M2 profiled -> M3 analyzed -> decision.
+        self.profiler = Profiler(self.bus)
+        self.analyzer = Analyzer(self.bus)
+        self.profiler.register()
+        self.analyzer.register()
+        self.bus.subscribe(Topic.DEVICE_ANALYZED, self._on_analyzed)
 
     # -- lifecycle ---------------------------------------------------------
     def start(self) -> None:
@@ -85,24 +93,50 @@ class Daemon:
         self._stop.set()
 
     # -- pipeline ----------------------------------------------------------
-    def _on_detected(self, event: Event) -> None:
-        """Handle a newly detected device.
+    def _on_analyzed(self, event: Event) -> None:
+        """Act on a finished assessment.
 
-        M2-M7 will take over this decision. Until they exist, the daemon does
-        the safe, honest thing: report what arrived, and (in enforce mode)
-        leave it sitting unauthorized rather than pretend to have analysed it.
+        This is an interim decision step. M7 (policy) will own it properly,
+        with an allow-list and user preferences; for now the daemon applies the
+        analyzer's proposed verdict directly, and holds anything it cannot
+        clear rather than guessing.
         """
-        dev: UsbDevice = event.payload
-        log.warning("NEW DEVICE  %s  [%s]  on %s", dev.label, dev.vid_pid, dev.devpath)
-        log.info("  class=%#04x sub=%#04x proto=%#04x  usb=%s  speed=%sMbps  serial=%s",
-                 dev.device_class, dev.device_subclass, dev.device_protocol,
-                 dev.usb_version, dev.speed, dev.serial or "<none>")
+        assessment: Assessment = event.payload
+        dev: UsbDevice = assessment.device
+
+        headline = log.warning if assessment.score >= 35 else log.info
+        headline("VERDICT %s  %s [%s] on %s  score %d/100",
+                 assessment.verdict.value.upper(), dev.label, dev.vid_pid,
+                 dev.devpath, assessment.score)
+        log.info("  %s", assessment.reason)
+        log.info("  interfaces: %s", dev.class_summary or "unknown")
+        for f in assessment.findings:
+            log.info("    [%-8s] +%-3d %s", str(f.severity).upper(), f.weight, f.title)
+
         if not self.config.interceptor.enforce:
             log.info("  observe-only: device left as the kernel found it")
             return
-        log.warning("  held unauthorized pending analysis "
-                    "(no analyzer wired in yet -- run `usbsanity allow %s` to release)",
-                    dev.devpath)
+
+        if assessment.verdict is Verdict.ALLOW:
+            self.authorizer.authorize(dev)
+            return
+
+        if assessment.verdict is Verdict.BLOCK:
+            # The gate already left it unauthorized; this makes that explicit
+            # in the log and the audit trail rather than relying on inaction.
+            log.warning("  BLOCKED and left unauthorized")
+            audit("device.blocked", uid=dev.uid, label=dev.label,
+                  score=assessment.score,
+                  findings=[f.id for f in assessment.findings])
+            return
+
+        # INSPECT or PROMPT: the modules that would resolve these (M4's
+        # keystroke cage, M7's user prompt) do not exist yet, so the honest
+        # thing is to hold the device and say so.
+        log.warning("  held unauthorized: needs %s, which is not built yet "
+                    "(release it with: sudo usbsanity allow %s)",
+                    "behavioural analysis (M4)" if assessment.verdict is Verdict.INSPECT
+                    else "a user decision (M7)", dev.devpath)
 
 
 def build_daemon(config_path: Path | None = None) -> Daemon:

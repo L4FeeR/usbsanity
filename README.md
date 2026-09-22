@@ -35,9 +35,9 @@ populate during enumeration, before the authorization check. See M2.
 |---|--------|--------|
 | M0 | `core` — data model, config, logging, event bus | done |
 | M1 | `interceptor` — udev monitor + kernel authorization gate | done |
-| M2 | `profiler` — raw USB descriptor parser | next |
-| M3 | `analyzer` — heuristic risk scoring | |
-| M4 | `sandbox.hid` — the keystroke cage (`EVIOCGRAB`) | |
+| M2 | `profiler` — raw USB descriptor parser | done |
+| M3 | `analyzer` — heuristic risk scoring | done |
+| M4 | `sandbox.hid` — the keystroke cage (`EVIOCGRAB`) | next |
 | M5 | `sandbox.decoder` — scancodes → text → intent, MITRE ATT&CK | |
 | M6 | `sandbox.storage` — namespaced read-only mount + content scan | |
 | M7 | `policy` — allow / block / quarantine / prompt, device pinning | |
@@ -60,7 +60,14 @@ sudo pacman -S python-pyudev python-evdev
 ```sh
 # What does the bus look like right now?
 python3 -m usbsanity status
-python3 -m usbsanity devices
+python3 -m usbsanity devices          # now includes every interface descriptor
+
+# Risk-score everything currently plugged in. No root needed.
+python3 -m usbsanity scan
+
+# Show the detection working against synthetic attack hardware.
+python3 -m usbsanity simulate --list
+python3 -m usbsanity simulate badusb
 
 # Watch devices arrive, without touching anything. Start here.
 python3 -m usbsanity watch
@@ -68,9 +75,26 @@ python3 -m usbsanity watch
 # Actually gate the bus. Needs root.
 sudo python3 -m usbsanity watch --enforce
 
+# Release or cut off one device by hand.
+sudo python3 -m usbsanity allow 4-2
+sudo python3 -m usbsanity block 4-2
+
 # If the daemon died with the gate closed and nothing you plug in works:
 sudo python3 -m usbsanity unlock
 ```
+
+## How a device is judged
+
+M3 scores a device out of 100 by summing the weight of every finding, then
+proposes a verdict: **block** at 70+, **inspect** at 35+, **prompt** at 15+,
+otherwise **allow**. A device that declares a keyboard is never auto-allowed
+however clean it looks, because descriptors only say what a device *may* do --
+M4's keystroke cage is what shows what it actually does.
+
+Structural findings (what the interfaces say the device can do) carry the heavy
+weights, because firmware cannot hide them and still work. Identity findings
+(vendor IDs, product names, serials) are trivially spoofable, so they only ever
+nudge the score.
 
 ## Safety
 

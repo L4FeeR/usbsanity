@@ -123,7 +123,19 @@ def r_network_with_other_function(dev: UsbDevice) -> Finding | None:
 
 def r_lone_network_adapter(dev: UsbDevice) -> Finding | None:
     """A plain USB ethernet/wireless adapter. Usually genuine -- just noted."""
-    if not dev.has_network or dev.is_composite:
+    if not dev.has_network:
+        return None
+    # Not `is_composite`: a CDC ethernet adapter is *always* two interfaces,
+    # a control one and a data one, because the spec says so. Treating that
+    # as "composite" made this rule skip the single most common network
+    # adapter layout there is, so a USB ethernet dongle -- including a
+    # phone in RNDIS mode, which is how the BadUSB MITM attack presents --
+    # matched neither network rule and scored nothing at all.
+    # The real question is whether the device does anything *besides*
+    # networking, which is the sibling rule's job.
+    others = {i.class_name for i in dev.interfaces
+              if not i.is_network and not i.is_hub}
+    if others:
         return None
     return Finding(
         id="net.network_adapter",

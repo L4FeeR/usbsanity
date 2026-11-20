@@ -13,6 +13,7 @@ module sees a device, we can read everything it claims about itself while it
 is still completely inert.
 """
 
+import os
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -123,12 +124,20 @@ class DeviceMonitor:
 
     # -- events ------------------------------------------------------------
     def _on_uevent(self, device) -> None:  # pyudev.Device
-        action = device.action
-        syspath = device.sys_path
-        if action == "add":
-            self._handle_add(syspath)
-        elif action == "remove":
-            self._handle_remove(syspath)
+        # This runs as the top frame of pyudev's observer thread. An exception
+        # escaping here kills that thread, and detection then stops while the
+        # daemon still looks alive -- the worst failure this module has, since
+        # it fails open and silent. So nothing is allowed to propagate: one bad
+        # event is logged and the monitor keeps running.
+        try:
+            action = device.action
+            syspath = device.sys_path
+            if action == "add":
+                self._handle_add(syspath)
+            elif action == "remove":
+                self._handle_remove(syspath)
+        except Exception:
+            log.exception("error handling uevent; monitor continues")
 
     def _handle_add(self, syspath: str) -> None:
         dev = basic_device(syspath)
@@ -175,6 +184,8 @@ class DeviceMonitor:
             if dev is None or dev.is_hub:
                 continue
             dev.preexisting = True
-            self._known[str(path)] = dev
+            # udev reports the resolved /sys/devices/... path, not the
+            # /sys/bus/usb/devices symlink; key by that or removals never match.
+            self._known[os.path.realpath(path)] = dev
             found.append(dev)
         return found

@@ -9,7 +9,7 @@ analyzer's business.
 """
 
 from ..core.events import Event, EventBus, Topic
-from ..core.log import audit, get_logger
+from ..core.log import audit, finding_records, get_logger
 from ..core.models import Assessment, DeviceState, Severity, UsbDevice, Verdict
 from .rules import RULES
 
@@ -94,5 +94,6 @@ class Analyzer:
 
         audit("device.analyzed", uid=device.uid, label=device.label,
               score=assessment.score, verdict=assessment.verdict.value,
-              findings=[f.id for f in assessment.findings])
+              findings=[f.id for f in assessment.findings],
+              finding_detail=finding_records(assessment.findings))
         self.bus.publish(Topic.DEVICE_ANALYZED, assessment)

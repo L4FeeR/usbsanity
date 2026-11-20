@@ -30,6 +30,7 @@ class Topic:
     SANDBOX_STARTED = "sandbox.started"    # M4 -> device caged
     SANDBOX_KEYSTROKE = "sandbox.keystroke"  # M4 -> live keystroke capture
     SANDBOX_REPORT = "sandbox.report"      # M4/M5 -> decoded payload
+    SANDBOX_STORAGE = "sandbox.storage"    # M6 -> drive contents scanned
 
     POLICY_DECISION = "policy.decision"    # M7 -> allow/block applied
     USER_COMMAND = "user.command"          # M8 -> operator clicked something

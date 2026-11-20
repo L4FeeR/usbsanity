@@ -64,6 +64,31 @@ def is_root_hub(syspath: str | Path) -> bool:
     return Path(syspath).name.startswith("usb")
 
 
+def _controller_of(hub: Path) -> str:
+    """The physical controller a root hub belongs to.
+
+    One USB controller exposes two root hubs -- a USB 2.x hub and a USB 3.x
+    hub -- and in sysfs they share a single parent PCI device. Two root hubs
+    with the same parent are therefore the two halves of one controller.
+    """
+    return os.path.dirname(os.path.realpath(hub))
+
+
+def companion_hubs(names: list[str]) -> list[str]:
+    """Root hubs that share a controller with one of `names` but are not in it.
+
+    A device picks which half of a controller it lands on by speed, so gating
+    only one half leaves the other wide open -- and a keystroke injector, being
+    a full/low-speed USB 2 device, arrives on exactly the half most likely to
+    be the one left out. This is what turns `buses = ["usb7"]` into a gate over
+    half a controller.
+    """
+    guarded = set(names)
+    controllers = {_controller_of(h) for h in root_hubs() if h.name in guarded}
+    return sorted(h.name for h in root_hubs()
+                  if h.name not in guarded and _controller_of(h) in controllers)
+
+
 def connected_devices() -> list[Path]:
     """Real devices currently on the bus, excluding root hubs and interfaces.
 
@@ -111,7 +136,7 @@ class Authorizer:
         under USBSanity's protection, and may well be the keyboard they need
         to answer our own prompt with.
         """
-        paths = [str(p) for p in connected_devices()]
+        paths = [os.path.realpath(p) for p in connected_devices()]
         self._trusted.update(paths)
         log.info("trusting %d pre-existing device(s)", len(paths))
         for p in paths:
@@ -119,10 +144,29 @@ class Authorizer:
         return paths
 
     def trust(self, syspath: str) -> None:
-        self._trusted.add(str(syspath))
+        self._trusted.add(os.path.realpath(syspath))
+
+    def forget(self, syspath: str) -> None:
+        """Drop startup trust once the device leaves its port.
+
+        `_trusted` is keyed by port, which is only sound while the device it
+        was granted to is still in it. Without this, anything plugged into a
+        port that once held a pre-existing device could never be blocked.
+        """
+        key = os.path.realpath(syspath)
+        if key in self._trusted:
+            self._trusted.discard(key)
+            log.info("forgot startup trust for %s (device removed)", syspath)
 
     def is_trusted(self, syspath: str) -> bool:
-        return str(syspath) in self._trusted
+        # Startup devices are listed via /sys/bus/usb/devices symlinks, udev
+        # events via /sys/devices; resolving both keeps them comparable.
+        return os.path.realpath(syspath) in self._trusted
+
+    def guards(self, device: UsbDevice) -> bool:
+        """Is this device on a bus the gate controls? One that is not
+        arrived authorized and is only being watched."""
+        return not self.buses or f"usb{device.busnum}" in self.buses
 
     # -- the gate ---------------------------------------------------------
     def _hubs(self) -> list[Path]:
@@ -139,6 +183,21 @@ class Authorizer:
         """Close the gate: new devices on every guarded bus arrive unauthorized."""
         if self.engaged:
             return
+        if self.buses:
+            # Guarding one half of a controller and not the other is a silent
+            # hole: the Rubber Ducky simply arrives on the half we left open.
+            # We do not widen the gate on our own -- gating a bus the user did
+            # not name is how we would lock them out of their own keyboard --
+            # but we refuse to let the gap go unnoticed.
+            stragglers = companion_hubs(self.buses)
+            if stragglers:
+                log.warning(
+                    "guarding %s but NOT its companion hub(s) %s on the same "
+                    "controller; a full/low-speed device (a keystroke injector "
+                    "is one) can arrive there unguarded -- add %s to "
+                    "interceptor.buses",
+                    ", ".join(self.buses), ", ".join(stragglers),
+                    ", ".join(stragglers))
         for hub in self._hubs():
             ad = hub / "authorized_default"
             iad = hub / "interface_authorized_default"
@@ -205,6 +264,10 @@ class Authorizer:
             log.info("[observe] would BLOCK %s (%s)", device.label, device.devpath)
             return True
         path = Path(device.syspath) / "authorized"
+        if not path.exists():
+            # Unplugged already: nothing left to cut off, and not an error.
+            log.info("%s is already disconnected", device.label)
+            return True
         try:
             _write(path, "0")
         except AuthorizationError as exc:
@@ -237,6 +300,7 @@ def unlock_all() -> int:
                 _write(dev / "authorized", "1")
             except AuthorizationError:
                 pass
+    audit("gate.unlocked", controllers=restored)
     return restored
 
 

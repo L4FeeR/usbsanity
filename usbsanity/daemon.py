@@ -1,8 +1,8 @@
 """The daemon: wires the modules together and owns the process lifecycle.
 
-Right now it hosts M0 (core) and M1 (interceptor). Each further module plugs
-in here by subscribing to the bus -- the daemon itself never grows analysis
-logic, it only decides what is running.
+Each module plugs in here by subscribing to the bus. The daemon never grows
+analysis logic and, since M7, makes no decisions either: it executes what the
+policy engine publishes.
 """
 
 import atexit
@@ -11,13 +11,18 @@ import threading
 from pathlib import Path
 from types import FrameType
 
-from .core.config import Config, LOG_DIR
+from .core.config import Config
 from .core.events import Event, EventBus, Topic, bus as default_bus
 from .core.log import audit, get_logger
-from .core.models import Assessment, Severity, UsbDevice, Verdict
+from .core.models import Decision, UsbDevice, Verdict
 from .analyzer import Analyzer
-from .interceptor import Authorizer, DeviceMonitor, require_root
+from .interceptor import Authorizer, DeviceMonitor, is_authorized, require_root
+from .ipc import EventServer
+from .notify import Notifier
+from .notify.desktop import find_sessions
+from .policy import PolicyEngine
 from .profiler import Profiler
+from .sandbox import KeystrokeCage, StorageCage, load_shortcuts
 
 log = get_logger("daemon")
 
@@ -40,7 +45,44 @@ class Daemon:
         self.analyzer = Analyzer(self.bus)
         self.profiler.register()
         self.analyzer.register()
-        self.bus.subscribe(Topic.DEVICE_ANALYZED, self._on_analyzed)
+
+        # M4. Anything the analyzer marks INSPECT is handed here rather than
+        # simply held, because a device that can type is only knowable by
+        # what it types.
+        self.cage = KeystrokeCage(self.bus, config.sandbox,
+                                  authorizer=self.authorizer,
+                                  enforcing=config.interceptor.enforce)
+
+        # M6. The other half of what a dropped USB stick is for: not what the
+        # device does, but what it carries.
+        self.storage = StorageCage(self.bus, config.sandbox,
+                                   authorizer=self.authorizer,
+                                   enforcing=config.interceptor.enforce)
+
+        # M7. The analyzer and the sandboxes only propose; the policy engine
+        # weighs that against the user's rules and publishes a decision, and
+        # this daemon executes it.
+        self.policy = PolicyEngine(self.bus, config, is_authorized=is_authorized,
+                                   guards=self.authorizer.guards)
+        self.policy.register()
+        self.bus.subscribe(Topic.POLICY_DECISION, self._execute)
+        self.bus.subscribe(Topic.DEVICE_REMOVED, self._on_removed)
+
+        # The desktop alert path. It is deliberately the last subscriber and
+        # entirely one-way: it reads assessments and tells the user, and no
+        # decision anywhere in the pipeline waits on it.
+        self.notifier = Notifier(self.bus, config.notify,
+                                 enforcing=config.interceptor.enforce)
+
+        # M8. The on-screen UI's bridge: streams every event to a connected
+        # Quickshell (or terminal) UI and feeds its allow/block clicks back in
+        # as USER_COMMAND, which the policy engine above already handles. Like
+        # the notifier it is advisory -- the pipeline never waits on it -- and
+        # it is built here but only started once we know who to open it for.
+        self.ipc: EventServer | None = None
+        if config.ipc.enabled:
+            self.ipc = EventServer(self.bus, socket_path=config.socket_path,
+                                   snapshot=self.policy.pending)
 
     # -- lifecycle ---------------------------------------------------------
     def start(self) -> None:
@@ -58,9 +100,35 @@ class Daemon:
         # Release the gate on any exit path. A daemon that dies with
         # authorized_default=0 leaves the user unable to plug anything in.
         atexit.register(self.release)
-        for sig in (signal.SIGINT, signal.SIGTERM):
+        # SIGHUP matters as much as SIGINT/SIGTERM: closing the terminal the
+        # daemon runs in sends it, and its default action terminates the
+        # process without running atexit, which would leave the gate shut and
+        # the bus dead. SIGHUP is POSIX-only, hence the getattr guard.
+        signals = [signal.SIGINT, signal.SIGTERM]
+        if hasattr(signal, "SIGHUP"):
+            signals.append(signal.SIGHUP)
+        for sig in signals:
             signal.signal(sig, self._on_signal)
 
+        # The human whose session we are protecting: used both to open the UI
+        # socket for them and to read their keyboard shortcuts.
+        sessions = find_sessions(self.config.ipc.owner or self.config.notify.user)
+        user_uid = sessions[0].uid if sessions else None
+
+        # Load the host's keybindings once, as that user, so a caged payload
+        # can be shown with what each chord does on this machine (GUI+Return ->
+        # your terminal). Best-effort: on any device the universal built-in
+        # table still annotates the common shortcuts.
+        try:
+            self.cage.shortcuts = load_shortcuts(uid=user_uid)
+        except Exception:
+            log.debug("could not load host keybindings; using the builtin table")
+
+        self.notifier.register()
+        if self.ipc is not None:
+            # Open the socket for the same human the notifier alerts.
+            self.ipc.set_owner(user_uid)
+            self.ipc.start()
         self.authorizer.engage()
         self.monitor.start()
         mode = "ENFORCING" if self.config.interceptor.enforce else "OBSERVE-ONLY"
@@ -72,11 +140,16 @@ class Daemon:
         try:
             while not self._stop.is_set():
                 self._stop.wait(1.0)
+                # Picks up `usbsanity allow/block --remember` from the CLI.
+                self.policy.tick()
         finally:
             self.shutdown()
 
     def shutdown(self) -> None:
         self.monitor.stop()
+        if self.ipc is not None:
+            self.ipc.stop()
+        self.notifier.stop()
         self.release()
         audit("daemon.stopped")
         log.info("shutdown complete")
@@ -92,61 +165,77 @@ class Daemon:
         log.info("caught %s, shutting down", signal.Signals(signum).name)
         self._stop.set()
 
-    # -- pipeline ----------------------------------------------------------
-    def _on_analyzed(self, event: Event) -> None:
-        """Act on a finished assessment.
+    # -- executing decisions -----------------------------------------------
+    def _on_removed(self, event: Event) -> None:
+        # Trust from startup belongs to the device that was in the port, not
+        # the port. Once it leaves, whatever is plugged in next is a stranger.
+        self.authorizer.forget(event.payload.syspath)
 
-        This is an interim decision step. M7 (policy) will own it properly,
-        with an allow-list and user preferences; for now the daemon applies the
-        analyzer's proposed verdict directly, and holds anything it cannot
-        clear rather than guessing.
-        """
-        assessment: Assessment = event.payload
-        dev: UsbDevice = assessment.device
+    def _execute(self, event: Event) -> None:
+        """Carry out one policy decision. No judgement happens here: M7 has
+        already weighed the evidence against the rules."""
+        d: Decision = event.payload
+        dev: UsbDevice = d.device
 
-        headline = log.warning if assessment.score >= 35 else log.info
-        headline("VERDICT %s  %s [%s] on %s  score %d/100",
-                 assessment.verdict.value.upper(), dev.label, dev.vid_pid,
-                 dev.devpath, assessment.score)
-        log.info("  %s", assessment.reason)
-        log.info("  interfaces: %s", dev.class_summary or "unknown")
-        for f in assessment.findings:
-            log.info("    [%-8s] +%-3d %s", str(f.severity).upper(), f.weight, f.title)
-
-        if not self.config.interceptor.enforce:
-            log.info("  observe-only: device left as the kernel found it")
+        if not d.enforced:
+            if d.stage == "arrival":
+                why = ("observe-only" if not self.config.interceptor.enforce
+                       else f"usb{dev.busnum} is not a guarded bus "
+                            f"(interceptor.buses)")
+                log.info("  %s: device left as the kernel found it", why)
             return
 
-        if assessment.verdict is Verdict.ALLOW:
+        if d.verdict is Verdict.ALLOW:
+            if d.stage in ("cage", "storage"):
+                log.info("  %s cleared %s -- releasing it to the system",
+                         d.stage, dev.label)
+            elif d.source == "rule":
+                log.info("  %s", d.reason)
             self.authorizer.authorize(dev)
             return
 
-        if assessment.verdict is Verdict.BLOCK:
-            # The gate already left it unauthorized; this makes that explicit
-            # in the log and the audit trail rather than relying on inaction.
-            log.warning("  BLOCKED and left unauthorized")
-            audit("device.blocked", uid=dev.uid, label=dev.label,
-                  score=assessment.score,
-                  findings=[f.id for f in assessment.findings])
+        if d.verdict is Verdict.BLOCK:
+            if d.stage == "arrival":
+                # The gate already left it unauthorized; this makes that
+                # explicit in the log and audit trail rather than relying on
+                # inaction.
+                log.warning("  BLOCKED and left unauthorized: %s", d.reason)
+                assessment = d.basis
+                audit("device.blocked", uid=dev.uid, label=dev.label,
+                      source=d.source,
+                      score=getattr(assessment, "score", None),
+                      findings=[f.id for f in getattr(assessment, "findings", [])])
+                # Optionally find out what it would have done. The verdict is
+                # settled and nothing the device does in the cage reopens it.
+                if d.record_payload:
+                    log.warning("  caging it anyway to record the payload")
+                    self.cage.inspect_async(dev, blocked_on_arrival=True)
+            else:
+                self.authorizer.deauthorize(dev)
             return
 
-        # INSPECT or PROMPT: the modules that would resolve these (M4's
-        # keystroke cage, M7's user prompt) do not exist yet, so the honest
-        # thing is to hold the device and say so.
-        log.warning("  held unauthorized: needs %s, which is not built yet "
-                    "(release it with: sudo usbsanity allow %s)",
-                    "behavioural analysis (M4)" if assessment.verdict is Verdict.INSPECT
-                    else "a user decision (M7)", dev.devpath)
+        if d.verdict is Verdict.INSPECT:
+            if d.sandbox == "storage":
+                log.info("  %s", d.reason)
+                self.storage.inspect_async(dev)
+            else:
+                # M4 authorizes the device itself so that it can type -- into
+                # a grabbed evdev node that goes nowhere.
+                self.cage.inspect_async(dev)
+            return
+
+        # PROMPT: held for a person.
+        log.warning("  %s held unauthorized: %s", dev.label, d.reason)
+        log.warning("  decide with: sudo usbsanity allow %s [--remember]  |  "
+                    "sudo usbsanity block %s [--remember]", dev.devpath, dev.devpath)
+        if d.stage != "arrival":
+            # A sandbox authorized it to look; holding means taking that back.
+            self.authorizer.deauthorize(dev)
 
 
 def build_daemon(config_path: Path | None = None) -> Daemon:
-    from .core import log as logmod
+    from .core.log import setup_audited
 
     config = Config.load(config_path)
-    json_log = LOG_DIR / "events.jsonl"
-    try:
-        LOG_DIR.mkdir(parents=True, exist_ok=True)
-    except OSError:
-        json_log = None  # not root; console logging only
-    logmod.setup(config.log_level, json_log)
+    setup_audited(config.log_level)
     return Daemon(config)

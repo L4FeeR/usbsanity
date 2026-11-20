@@ -1,0 +1,30 @@
+# USBSanity -- config for recording the live HID-attack demo.
+#   sudo python3 -m usbsanity -c demo/demo.toml watch --enforce
+# Differs from packaging/config.toml only where a camera is watching.
+
+[interceptor]
+enforce = true
+trust_preexisting = true
+# The empty controllers. usb3 carries the laptop keyboard -- never
+# gate it. Your phone's port is on usb5 (devpath 5-1).
+buses = ["usb5", "usb6", "usb7", "usb8"]
+
+[sandbox]
+enabled = true
+# NetHunter only types when "Execute" is tapped on the phone. A silent
+# keyboard is cleared after 2 x hid_idle_timeout, so this gives ~30 s to tap
+# it on camera instead of ~6 s. An injection is still cut off the moment it
+# is detected, so the long window never delays the block.
+hid_capture_seconds = 60.0
+hid_idle_timeout = 15.0
+block_on_injection = true
+# If the phone is condemned on its descriptors alone (keyboard + MTP/ADB),
+# cage it anyway so the video still shows what it was going to type.
+cage_blocked_hid = true
+
+[notify]
+enabled = true
+verdicts = ["block", "inspect", "prompt"]
+# No suppression mid-take: replugging for a second take must alert again.
+cooldown_seconds = 0.0
+max_per_minute = 20

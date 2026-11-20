@@ -5,6 +5,7 @@ pass raw sysfs paths or dicts to each other; they pass `UsbDevice`, `Finding`
 and `Assessment` objects so the contract stays explicit and testable.
 """
 
+import hashlib
 import time
 from dataclasses import dataclass, field, asdict
 from enum import Enum, IntEnum
@@ -251,16 +252,60 @@ class UsbDevice:
 
     @property
     def uid(self) -> str:
-        """Stable identity used by the policy engine's allowlist.
+        """A readable handle for logs, the audit trail and alert throttling.
 
-        Serial numbers are the only field a user can pin against with any
-        confidence, so a device that reports one is identified by it. A device
-        with no serial falls back to its physical port, which means "the thing
-        in this port" rather than "this device" -- deliberately weaker.
+        Not what the policy engine pins against -- that is `fingerprint`. A
+        device with no serial falls back to its port here, which is fine for
+        telling two log lines apart and wrong for deciding trust: "the thing
+        in this port" is not "this device".
         """
         if self.serial:
             return f"{self.vid_pid}:{self.serial}"
         return f"{self.vid_pid}@{self.devpath}"
+
+    @property
+    def fingerprint(self) -> str:
+        """What the policy engine pins a device by: what it declares itself
+        to be, never where it is plugged in.
+
+        Covers the ids, the serial, the firmware revision and the full shape
+        of every configuration -- each interface's class triple and its
+        endpoints. So a pinned flash drive that comes back also declaring a
+        keyboard is a different device as far as trust is concerned, which is
+        exactly the BadUSB case. A pin never extends to a capability the user
+        did not see when they made it.
+
+        Left out on purpose: the port, bus and device numbers (a pin must
+        survive moving the device), the link speed (a USB 3 drive in a USB 2
+        port is the same drive), and the manufacturer and product strings,
+        which are cosmetic and the least reliable thing to read off a device
+        the kernel has not authorized.
+
+        Every field here can be forged by firmware that copies a real device.
+        This identifies a device the way a serial number does, not the way a
+        key does.
+        """
+        configs = self.configurations or [
+            UsbConfiguration(value=1, num_interfaces=len(self.interfaces),
+                             attributes=0, max_power_ma=0,
+                             interfaces=self.interfaces)
+        ]
+        shape = []
+        for cfg in sorted(configs, key=lambda c: c.value):
+            ifaces = sorted(
+                (i.number, i.alt_setting, i.cls, i.subclass, i.protocol,
+                 tuple(sorted((e.address, e.attributes & 0x03)
+                              for e in i.endpoints)))
+                for i in cfg.interfaces
+            )
+            shape.append((cfg.value, cfg.num_interfaces, ifaces))
+        blob = repr((
+            self.vendor_id, self.product_id, self.serial or "",
+            self.bcd_device,
+            (self.device_class, self.device_subclass, self.device_protocol),
+            shape,
+        ))
+        return hashlib.sha256(blob.encode()).hexdigest()[:16]
 
     @property
     def label(self) -> str:
@@ -311,6 +356,7 @@ class UsbDevice:
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)
         d["uid"] = self.uid
+        d["fingerprint"] = self.fingerprint
         d["label"] = self.label
         d["vid_pid"] = self.vid_pid
         d["class_summary"] = self.class_summary
@@ -338,6 +384,154 @@ class Finding:
 
 
 @dataclass(slots=True)
+class Keystroke:
+    """One key press seen inside the cage.
+
+    Both the raw code and the decoded character are kept. The character is
+    what a human reads; the code is what survives a disagreement about
+    keyboard layout, and is what M9 would replay.
+    """
+
+    code: int                     # evdev KEY_* code
+    name: str                     # "KEY_A"
+    offset: float                 # seconds since capture started
+    modifiers: tuple[str, ...] = ()
+    char: str = ""                # decoded printable character, "" if none
+    label: str = ""               # what to show a human: "a", "ENTER", "GUI+r"
+    source: str = ""              # input node it arrived on, e.g. "event13"
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(slots=True)
+class HidReport:
+    """What the keystroke cage saw, and what it concluded.
+
+    Note `contained`: it is the difference between "this device tried to type
+    and we stopped it" and "this device typed and we watched". A report that
+    cannot say which of those happened is not evidence of anything.
+    """
+
+    device: UsbDevice
+    keystrokes: list[Keystroke] = field(default_factory=list)
+    transcript: str = ""          # the payload, rendered for a human
+    duration: float = 0.0         # seconds the cage was open
+    wpm: float = 0.0              # peak sustained typing rate
+    interval_cv: float = 0.0      # spread of inter-key gaps; ~0 = mechanical
+    findings: list["Finding"] = field(default_factory=list)
+    verdict: Verdict = Verdict.PENDING
+    reason: str = ""
+    # M5: what the payload was hiding, where it calls home, and who it was
+    # written for. Typed as Any to keep core free of sandbox imports -- the
+    # dependency runs one way, modules never import each other.
+    layers: list[Any] = field(default_factory=list)      # deobfuscate.Layer
+    iocs: list[Any] = field(default_factory=list)        # intel.Ioc
+    target: Any = None                                   # intel.Target
+    # M8/annotation: the host shortcuts the payload's chords trigger -- "GUI+r
+    # opens the Run dialog", "GUI+Return launches your terminal". Annotation,
+    # not a risk signal (the analyzer's hotkey rules score the chords); this
+    # just says what they *do* on this machine. Typed Any to keep core free of
+    # sandbox imports -- the dependency runs one way.
+    shortcuts: list[Any] = field(default_factory=list)   # hostkeys.Shortcut
+    contained: bool = False       # were the keystrokes kept off the system?
+    aborted_early: bool = False   # cut off mid-capture on a live detection
+    # True when the device was already condemned on its descriptors and was
+    # only caged to find out what it would have done. Such a device can never
+    # come out of the cage cleared, however quietly it behaved.
+    blocked_on_arrival: bool = False
+
+    @property
+    def score(self) -> int:
+        return min(100, sum(f.weight for f in self.findings))
+
+    @property
+    def max_severity(self) -> "Severity":
+        return max((f.severity for f in self.findings), default=Severity.INFO)
+
+    @property
+    def typed(self) -> bool:
+        return bool(self.keystrokes)
+
+    @property
+    def deobfuscated(self) -> str:
+        """The innermost decoded layer -- what the payload really said."""
+        return self.layers[-1].decoded if self.layers else ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "device": self.device.to_dict(),
+            "keystrokes": [k.to_dict() for k in self.keystrokes],
+            "transcript": self.transcript,
+            "duration": round(self.duration, 3),
+            "wpm": round(self.wpm, 1),
+            "interval_cv": round(self.interval_cv, 4),
+            "findings": [f.to_dict() for f in self.findings],
+            "verdict": self.verdict.value,
+            "reason": self.reason,
+            "score": self.score,
+            "max_severity": str(self.max_severity),
+            "layers": [l.to_dict() for l in self.layers],
+            "iocs": [i.to_dict() for i in self.iocs],
+            "target": self.target.to_dict() if self.target else None,
+            "shortcuts": [s.to_dict() for s in self.shortcuts],
+            "contained": self.contained,
+            "aborted_early": self.aborted_early,
+            "blocked_on_arrival": self.blocked_on_arrival,
+        }
+
+
+@dataclass(slots=True)
+class StorageReport:
+    """What the storage sandbox found on a drive.
+
+    `mounted` is the counterpart of `HidReport.contained`: it is the
+    difference between "we read the drive and it was clean" and "we never
+    managed to read it". A report that cannot tell those apart is not
+    evidence of anything.
+    """
+
+    device: UsbDevice
+    partitions: list[str] = field(default_factory=list)   # "sdb1:vfat"
+    files_scanned: int = 0
+    truncated: bool = False       # we hit a scan limit before finishing
+    notable: list[Any] = field(default_factory=list)      # filescan.ScannedFile
+    findings: list["Finding"] = field(default_factory=list)
+    iocs: list[Any] = field(default_factory=list)         # intel.Ioc
+    verdict: Verdict = Verdict.PENDING
+    reason: str = ""
+    duration: float = 0.0
+    mounted: bool = False         # did we actually read a filesystem?
+    error: str = ""
+
+    @property
+    def score(self) -> int:
+        return min(100, sum(f.weight for f in self.findings))
+
+    @property
+    def max_severity(self) -> "Severity":
+        return max((f.severity for f in self.findings), default=Severity.INFO)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "device": self.device.to_dict(),
+            "partitions": self.partitions,
+            "files_scanned": self.files_scanned,
+            "truncated": self.truncated,
+            "notable": [n.to_dict() for n in self.notable],
+            "findings": [f.to_dict() for f in self.findings],
+            "iocs": [i.to_dict() for i in self.iocs],
+            "verdict": self.verdict.value,
+            "reason": self.reason,
+            "score": self.score,
+            "max_severity": str(self.max_severity),
+            "duration": round(self.duration, 3),
+            "mounted": self.mounted,
+            "error": self.error,
+        }
+
+
+@dataclass(slots=True)
 class Assessment:
     """The analyzer's output for one device."""
 
@@ -362,4 +556,55 @@ class Assessment:
             "reason": self.reason,
             "score": self.score,
             "max_severity": str(self.max_severity),
+        }
+
+
+@dataclass(slots=True)
+class Decision:
+    """M7's ruling on one device at one stage of the pipeline.
+
+    The analyzer and the sandboxes *propose*; this is what is actually done.
+    The daemon carries it out and does no deciding of its own, so everything
+    that can change the outcome -- the user's rules, the sandbox config, a
+    pin -- is visible in one place and in one record.
+
+    `stage` says which evidence the decision rests on: "arrival" (the
+    descriptors), "cage" or "storage" (a sandbox report), "rule" (a rule the
+    user added while the device was held) or "user" (an explicit command).
+    """
+
+    device: UsbDevice
+    verdict: Verdict
+    reason: str
+    stage: str = "arrival"
+    # Where the verdict came from: "analyzer", "cage", "storage", "rule",
+    # "user". A decision sourced from a rule is one the user already made,
+    # which is what lets the notifier stay quiet about it.
+    source: str = "analyzer"
+    # For INSPECT: which sandbox takes it, "hid" or "storage".
+    sandbox: str = ""
+    # For BLOCK at arrival: cage it anyway to record what it would have typed.
+    record_payload: bool = False
+    rule: Any = None              # policy.Rule that matched, if any
+    basis: Any = None             # the Assessment / report it was decided on
+    # False in observe-only mode, or for a device on a bus the gate does not
+    # control: the decision is reported, and nothing is done about it.
+    enforced: bool = True
+
+    @property
+    def held(self) -> bool:
+        """Left unauthorized waiting for a person -- the quarantine."""
+        return self.verdict is Verdict.PROMPT
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "device": self.device.to_dict(),
+            "verdict": self.verdict.value,
+            "reason": self.reason,
+            "stage": self.stage,
+            "source": self.source,
+            "sandbox": self.sandbox,
+            "record_payload": self.record_payload,
+            "rule": self.rule.id if self.rule is not None else None,
+            "enforced": self.enforced,
         }

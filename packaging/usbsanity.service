@@ -17,6 +17,10 @@ RestartSec=2
 # Needs raw sysfs writes to /sys/bus/usb/devices/*/authorized
 ProtectSystem=strict
 ReadWritePaths=/sys/bus/usb/devices /var/lib/usbsanity /var/log/usbsanity /run/usbsanity
+# Desktop alerts are delivered by connecting to the logged-in user's session
+# bus at /run/user/<uid>/bus, which ProtectSystem=strict would otherwise leave
+# read-only. Leading "-" because nobody is logged in yet this early in boot.
+ReadWritePaths=-/run/user
 RuntimeDirectory=usbsanity
 StateDirectory=usbsanity
 LogsDirectory=usbsanity

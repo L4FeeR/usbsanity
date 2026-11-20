@@ -18,6 +18,130 @@ trust_preexisting = true
 buses = []
 
 [sandbox]
+# The keystroke cage. Off = a device that can type is held unauthorized
+# rather than being tested.
+enabled = true
+
+# How long to hold a HID device and watch it type. The cage almost never
+# uses the full window: it ends early on silence, and earlier still on a
+# detection.
 hid_capture_seconds = 12.0
+
+# Stop once the device has been quiet this long, so a genuine keyboard is
+# not held hostage for the full window.
 hid_idle_timeout = 3.0
+
+# A human cannot sustain this. Anything faster is injection, not typing.
+# Note that this is not the only rate check: a device throttled below this
+# threshold is still caught by the regularity of its keystroke timing.
 injection_wpm_threshold = 400.0
+
+# How long to wait after authorizing for the kernel to create the input
+# node. Past this, the device does not really have a keyboard on it.
+node_wait_seconds = 3.0
+
+# Deauthorize a device the cage catches injecting. The only reason to turn
+# this off is to watch a payload run to completion on a lab machine.
+block_on_injection = true
+
+# Cage a device the analyzer has ALREADY condemned, to record what it would
+# have typed before cutting it off. A BadUSB pendrive -- a flash drive that
+# also declares a keyboard -- is blocked on its descriptors alone and never
+# gets to type, so without this you learn what the device IS but not what it
+# was going to DO.
+#
+# The device stays blocked either way. Its keystrokes are contained exactly
+# as in a normal capture, and no verdict it could earn in the cage can clear
+# it. What this costs is that a known-bad device is authorized for a few
+# hundred milliseconds so the driver binds and it starts typing -- which is
+# why it is off by default. Turn it on to capture evidence, or to show an
+# attack safely.
+cage_blocked_hid = false
+
+# -- M6, the storage sandbox ------------------------------------------------
+# Mount a drive read-only and read what is on it before trusting it.
+#
+# OFF by default, and deliberately so. Mounting means running kernel
+# filesystem code over bytes an attacker chose, and the ext4, NTFS and FAT
+# drivers have all had memory-corruption bugs reachable from a crafted image.
+# USBSanity bounds that risk -- read-only, nosuid/nodev/noexec, inside a
+# throwaway mount namespace, and only for filesystems a USB stick plausibly
+# uses -- but it cannot remove it. Not mounting is the only way to avoid it
+# entirely, so the choice is yours to make explicitly.
+inspect_storage = false
+
+# How long to wait after authorizing for /dev/sdX to appear.
+storage_wait_seconds = 8.0
+
+# Hard ceiling on one partition's scan. A filesystem can be built so the walk
+# never finishes; when this expires the worker is killed and its mount
+# namespace dies with it.
+storage_scan_seconds = 45.0
+
+# In observe-only mode the device is already bound to the session, so
+# capturing means reading a keyboard the user is really typing on, and
+# grabbing means taking it away from them mid-sentence. Off by default for
+# that reason. `usbsanity cage <devpath>` overrides it for one named device,
+# which is the safe way to demo the cage without arming the whole bus.
+observe_capture = false
+
+[notify]
+# Desktop alerts through the session notification daemon (mako, dunst, ...).
+enabled = true
+
+# Which verdicts are worth interrupting someone for. "allow" is left out on
+# purpose: a clean device behaving normally is not news, and announcing it is
+# how a user learns to dismiss USBSanity popups without reading them.
+verdicts = ["block", "inspect", "prompt"]
+
+# Extra floor on top of `verdicts`, if you want it quieter still.
+min_score = 0
+
+# Say the same thing about the same device at most this often (seconds).
+# A re-announcement replaces the old bubble instead of stacking under it.
+cooldown_seconds = 300.0
+
+# Hard ceiling. A flapping port, or a hub arriving with six devices behind it,
+# collapses into one "N alerts suppressed" summary past this rate.
+max_per_minute = 5
+
+# Who to notify. Empty = autodetect whoever has a session bus open. Set this
+# to a username if autodetection picks the wrong one on a multi-user machine.
+user = ""
+
+# 0 = stays on screen until dismissed. A blocked device has earned that.
+critical_timeout_ms = 0
+normal_timeout_ms = 10000
+
+[policy]
+# Your standing decisions: pinned devices and blocked models. Written by
+# `usbsanity allow/block --remember` and `usbsanity block --model`, and
+# re-read by the running daemon whenever it changes -- no restart needed.
+# Only believed when owned by root and not writable by anyone else.
+rules_path = "/var/lib/usbsanity/policy.json"
+
+# Devices currently held waiting for someone to decide (`usbsanity pending`).
+# Runtime state: under /run, so it is gone after a reboot along with them.
+pending_path = "/run/usbsanity/pending.json"
+
+# A pin identifies a device the way a serial number does, and a serial is the
+# easiest thing for an injector to copy -- a Rubber Ducky imitating your
+# keyboard IS the attack. So a pinned device that can type still goes through
+# the keystroke cage, costing a real keyboard a few seconds per plug-in. Turn
+# this on to trade that check away for convenience. A pin never overrides an
+# analyzer BLOCK either way.
+pin_skips_cage = false
+
+[ipc]
+# The socket the on-screen UI (`usbsanity ui`) reads events from and sends
+# allow/block back on. The socket path itself is `socket_path` at the top of
+# this file. Off = no UI bridge; the daemon, the CLI and desktop alerts are
+# unaffected.
+enabled = true
+
+# Who, besides root, owns the socket and may command it. Empty = autodetect
+# the logged-in user, exactly as the notifier picks who to alert. The socket
+# can authorize hardware, so this is a trust boundary: anyone else may watch
+# the event stream but cannot allow or block through it. Set a username to
+# pin it on a multi-user machine.
+owner = ""

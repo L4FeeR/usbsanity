@@ -78,6 +78,7 @@ def basic_device(syspath: str | Path) -> UsbDevice | None:
         max_power_ma=int(_attr(path, "bMaxPower", "0mA").removesuffix("mA") or 0),
         num_configurations=_attr_int(path, "bNumConfigurations", 1),
         authorized=_attr(path, "authorized", "1") == "1",
+        removable=_attr(path, "removable"),
     )
 
 

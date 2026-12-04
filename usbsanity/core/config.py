@@ -32,6 +32,13 @@ class InterceptorConfig:
     never_block_classes: list[int] = field(default_factory=lambda: [0x09])
     # Buses to guard. Empty = every bus found in /sys/bus/usb/devices.
     buses: list[str] = field(default_factory=list)
+    # Always let through devices on a port the platform marks as built in
+    # (sysfs `removable` = "fixed"): the laptop's own keyboard, webcam and
+    # radios. Without this, a built-in keyboard that re-enumerates after
+    # suspend would arrive on a guarded bus as a stranger and be held -- and
+    # it may be the only keyboard you have to answer with. A device cannot
+    # fake this; it describes the port, not the device.
+    trust_internal: bool = True
 
 
 @dataclass(slots=True)
@@ -74,6 +81,16 @@ class SandboxConfig:
     # the walk never finish; when this expires the worker is killed and its
     # mount namespace dies with it.
     storage_scan_seconds: float = 45.0
+    # Scan a drive's files once the desktop has mounted it -- in observe-only
+    # mode, and for drives let through without `inspect_storage`. This adds
+    # no kernel exposure: the desktop's mount already ran the filesystem
+    # driver over the drive, and this only reads files through it. It is how
+    # a USB shortcut virus on an "ordinary" flash drive gets noticed at all.
+    scan_mounted: bool = True
+    # How long to wait for the desktop to mount a newly plugged drive. 0 means
+    # for as long as it stays plugged in: many desktops (KDE by default) only
+    # mount a drive when you open it, and that is exactly when to read it.
+    mounted_wait_seconds: float = 0.0
     # In observe-only mode the device is already bound to the session, so
     # capturing means reading a keyboard the user is really typing on and
     # grabbing means taking it away from them. Off by default for that

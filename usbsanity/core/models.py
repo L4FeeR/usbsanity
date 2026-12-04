@@ -244,6 +244,17 @@ class UsbDevice:
     # These are trusted implicitly so we can never lock the user out of their
     # own machine by deauthorizing the keyboard they are typing on.
     preexisting: bool = False
+    # The kernel's `removable` attribute for the port the device is on:
+    # "fixed" (wired inside the machine), "removable" (a socket you can plug
+    # into) or "unknown". It comes from the platform's description of its
+    # ports (ACPI), not from anything the device says, so a USB stick cannot
+    # claim to be built in.
+    removable: str = ""
+
+    @property
+    def internal(self) -> bool:
+        """Hard-wired inside the machine: the built-in keyboard, webcam, radio."""
+        return self.removable == "fixed"
 
     # -- identity ----------------------------------------------------------
     @property
@@ -503,6 +514,17 @@ class StorageReport:
     duration: float = 0.0
     mounted: bool = False         # did we actually read a filesystem?
     error: str = ""
+    # Per partition, what a shortcut-worm infection consists of (see
+    # sandbox.shortcuts). Non-empty means the UI can offer "Clean virus".
+    infections: dict[str, Any] = field(default_factory=dict)
+    # Where it was read: "sandbox" (our own read-only mount in a private
+    # namespace) or "desktop" (through the session's existing mount).
+    via: str = "sandbox"
+    mountpoints: list[str] = field(default_factory=list)
+
+    @property
+    def cleanable(self) -> bool:
+        return bool(self.infections)
 
     @property
     def score(self) -> int:
@@ -528,6 +550,10 @@ class StorageReport:
             "duration": round(self.duration, 3),
             "mounted": self.mounted,
             "error": self.error,
+            "infections": self.infections,
+            "cleanable": self.cleanable,
+            "via": self.via,
+            "mountpoints": self.mountpoints,
         }
 
 

@@ -48,9 +48,12 @@ log = get_logger("ipc.server")
 # everything a person would want to see or act on. Not the low-level
 # device.detected/profiled chatter, which says nothing a verdict does not.
 DEFAULT_TOPICS = (
+    Topic.DEVICE_DETECTED,
+    Topic.DEVICE_PROFILED,
     Topic.DEVICE_ANALYZED,
     Topic.SANDBOX_REPORT,
     Topic.SANDBOX_STORAGE,
+    Topic.STORAGE_CLEANED,
     Topic.POLICY_DECISION,
     Topic.DEVICE_REMOVED,
 )
@@ -162,6 +165,8 @@ class EventServer:
     def __init__(self, bus: EventBus, *, socket_path: str | Path,
                  owner_uid: int | None = None,
                  snapshot: Callable[[], list[dict[str, Any]]] | None = None,
+                 devices: Callable[[], list[dict[str, Any]]] | None = None,
+                 daemon_info: Callable[[], dict[str, Any]] | None = None,
                  topics: tuple[str, ...] = DEFAULT_TOPICS,
                  recent: int = 64, queue_limit: int = 512) -> None:
         self.bus = bus
@@ -173,6 +178,8 @@ class EventServer:
         self.owner_uid = owner_uid
         self._command_uids = {0} | ({owner_uid} if owner_uid is not None else set())
         self._snapshot = snapshot or (lambda: [])
+        self._devices = devices or (lambda: [])
+        self._daemon_info = daemon_info or (lambda: {})
         self.topics = topics
         self.queue_limit = queue_limit
         self._recent: "deque[dict[str, Any]]" = deque(maxlen=recent)
@@ -259,8 +266,7 @@ class EventServer:
             client = _ClientConn(self, conn, uid)
             with self._lock:
                 self._clients.add(client)
-                greeting = [P.dumps(P.hello()),
-                            P.dumps(P.snapshot(self._snapshot(), list(self._recent)))]
+                greeting = [P.dumps(P.hello()), P.dumps(self._full_snapshot())]
             for line in greeting:
                 client.send(line)
             client.start()
@@ -270,11 +276,23 @@ class EventServer:
         with self._lock:
             self._clients.discard(client)
 
+    def _full_snapshot(self) -> dict[str, Any]:
+        def safe(fn, default):
+            # A broken inventory must not stop a UI from connecting at all.
+            try:
+                return fn()
+            except Exception:
+                log.exception("snapshot provider failed")
+                return default
+        return P.snapshot(safe(self._snapshot, []), list(self._recent),
+                          devices=safe(self._devices, []),
+                          daemon=safe(self._daemon_info, {}))
+
     # -- bus -> UI ---------------------------------------------------------
     def _on_event(self, event: Event) -> None:
         """Runs on the publisher's thread (the pipeline). Serialize once, fan
         out, return -- never block here."""
-        message = P.event(event.topic, event.payload)
+        message = P.event(event.topic, event.payload, ts=event.ts)
         line = P.dumps(message)
         with self._lock:
             self._recent.append(message)
@@ -294,9 +312,15 @@ class EventServer:
             client.send(P.dumps(P.error("not authorised to send commands")))
             return
         if cmd["cmd"] == P.CMD_SNAPSHOT:
-            client.send(P.dumps(P.snapshot(self._snapshot(), list(self._recent))))
+            client.send(P.dumps(self._full_snapshot()))
             return
         log.info("UI (uid=%s) commands %s %s", client.uid, cmd["cmd"], cmd["devpath"])
+        if cmd["cmd"] in (P.CMD_CLEAN, P.CMD_SCAN):
+            # Not decisions on a held device: the daemon's storage cage owns
+            # these, so they get their own topics rather than USER_COMMAND.
+            topic = Topic.USER_CLEAN if cmd["cmd"] == P.CMD_CLEAN else Topic.USER_SCAN
+            self.bus.publish(topic, {"devpath": cmd["devpath"], "uid": client.uid})
+            return
         # The policy engine already owns "decide a held device"; we just hand
         # the command to it on the bus, exactly as its docstring expects.
         self.bus.publish(Topic.USER_COMMAND,

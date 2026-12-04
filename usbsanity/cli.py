@@ -425,6 +425,15 @@ def _print_storage(report) -> None:
             mark = f"{C['red']}!{C['r']}" if ioc.sensitive else " "
             print(f"    {mark} {C['dim']}{ioc.kind:<10}{C['r']} {ioc.value}")
 
+    worm = next((f for f in report.findings if f.id == "fs.shortcut_worm"), None)
+    if worm is not None:
+        # The one finding whose detail the user must read: what it is, where
+        # their files went, and how to clean the drive.
+        import textwrap
+        print(f"\n  {C['red']}{C['bold']}!! {worm.title}{C['r']}")
+        for line in textwrap.wrap(worm.detail, 76):
+            print(f"     {line}")
+
     if report.findings:
         print()
     for f in report.findings:
@@ -453,7 +462,12 @@ def cmd_scanfs(args: argparse.Namespace) -> int:
     logmod.setup("WARNING")
     config = Config.load(args.config)
 
-    if args.sample:
+    if args.sample_worm:
+        from .sandbox.payloads import make_shortcut_worm_drive
+        target = Path(tempfile.mkdtemp(prefix="usbsanity-sample-")) / "MYDRIVE"
+        make_shortcut_worm_drive(target, label="MYDRIVE")
+        print(f"{C['dim']}built a shortcut-worm drive at {target}{C['r']}\n")
+    elif args.sample:
         target = Path(tempfile.mkdtemp(prefix="usbsanity-sample-"))
         make_sample_drive(target)
         print(f"{C['dim']}built a synthetic drive at {target}{C['r']}\n")
@@ -468,7 +482,8 @@ def cmd_scanfs(args: argparse.Namespace) -> int:
 
     from .sandbox.payloads import _device
     device = _device("0781", "5581", "SanDisk", "Cruzer Blade", "9-2")
-    result = scan_tree(target)
+    # A udisks mount point is named after the volume label.
+    result = scan_tree(target, label=target.name)
     report = StorageReport(
         device=device, files_scanned=result.files_scanned,
         truncated=result.truncated, notable=result.notable,
@@ -655,7 +670,7 @@ def cmd_notify_test(args: argparse.Namespace) -> int:
 def _ui_render(message: dict, socket_path: str) -> None:
     """Print one UI-stream message as a line a person can read.
 
-    The terminal counterpart to the Quickshell front-end: the same socket, the
+    The terminal counterpart to the PyQt6 window: the same socket, the
     same events, laid out for a scrollback instead of a panel. Also the thing
     you watch when the graphical UI misbehaves.
     """
@@ -713,10 +728,8 @@ def _ui_render(message: dict, socket_path: str) -> None:
 
 def cmd_ui(args: argparse.Namespace) -> int:
     """The on-screen UI (M8): a live view of what the daemon is doing, with
-    allow/block. Launches the Quickshell front-end, or follows in the terminal.
+    allow/block/clean. Opens the PyQt6 window, or follows in the terminal.
     """
-    import shutil
-
     from .ipc import EventClient
 
     logmod.setup("WARNING")
@@ -725,10 +738,15 @@ def cmd_ui(args: argparse.Namespace) -> int:
 
     # One-shot: decide a held device from the command line, over the same
     # socket the panel uses. Handy for scripts and for keybindings.
-    if args.allow or args.block:
+    if args.allow or args.block or args.clean or args.scan:
         try:
             with EventClient(socket_path).connect(timeout=5) as client:
-                (client.allow if args.allow else client.block)(args.allow or args.block)
+                if args.scan:
+                    client.scan(args.scan)
+                elif args.clean:
+                    client.clean(args.clean)
+                else:
+                    (client.allow if args.allow else client.block)(args.allow or args.block)
                 # Give the server a moment to answer with an error if it refuses.
                 client._sock.settimeout(0.5)
                 for msg in client.messages():
@@ -742,18 +760,30 @@ def cmd_ui(args: argparse.Namespace) -> int:
             return 1
         return 0
 
-    # The graphical front-end, unless asked to stay in the terminal.
+    # The graphical front-end (PyQt6), unless asked to stay in the terminal.
     if not args.follow:
-        qml = (os.environ.get("USBSANITY_QML")
-               or str(Path(__file__).resolve().parent.parent / "ui/quickshell/shell.qml"))
-        runner = shutil.which("qs") or shutil.which("quickshell")
-        if runner and Path(qml).is_file():
-            env = {**os.environ, "USBSANITY_SOCK": socket_path}
-            print(f"{C['dim']}launching Quickshell UI ({runner}); "
-                  f"socket {socket_path}{C['r']}")
-            os.execve(runner, [runner, "-p", qml], env)
-        print(f"{C['yel']}Quickshell not found (or {qml} missing); "
-              f"following in the terminal instead.{C['r']}", file=sys.stderr)
+        if os.geteuid() == 0 and os.environ.get("SUDO_USER"):
+            print(f"{C['yel']}run the UI as yourself, not with sudo: the daemon is "
+                  f"root, the window should not be{C['r']}", file=sys.stderr)
+        has_display = os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY") \
+            or os.environ.get("QT_QPA_PLATFORM")
+        try:
+            from .ui.qt import run as run_qt
+        except ImportError as exc:
+            print(f"{C['yel']}the window needs PyQt6 ({exc.name or exc} missing): "
+                  f"pip install 'usbsanity[ui]' or your distro's python-pyqt6 / "
+                  f"python3-pyqt6 package. Following in the terminal instead."
+                  f"{C['r']}", file=sys.stderr)
+        else:
+            if has_display:
+                return run_qt(socket_path, demo=args.demo, theme=args.theme,
+                              oled=args.oled)
+            print(f"{C['yel']}no graphical session (DISPLAY / WAYLAND_DISPLAY unset); "
+                  f"following in the terminal instead.{C['r']}", file=sys.stderr)
+    if args.demo:
+        print(f"{C['red']}--demo needs the window (PyQt6 and a display){C['r']}",
+              file=sys.stderr)
+        return 1
 
     # Terminal follow mode: stream the socket to stdout.
     print(f"{C['bold']}USBSanity — live{C['r']}  {C['dim']}{socket_path} "
@@ -781,6 +811,90 @@ def cmd_unlock(args: argparse.Namespace) -> int:
     n = unlock_all()
     print(f"{C['grn']}restored default authorization on {n} controller(s){C['r']}")
     return 0
+
+
+def cmd_clean(args: argparse.Namespace) -> int:
+    """Remove a shortcut worm from a drive you have mounted. Needs no root:
+    a drive the desktop mounted for you is writable by you."""
+    import tempfile
+    import textwrap
+
+    from .sandbox.disinfect import apply_clean, default_quarantine_dir, plan_clean
+    from .sandbox.filescan import scan_tree
+
+    logmod.setup_audited("WARNING")
+    if args.sample:
+        from .sandbox.payloads import make_shortcut_worm_drive
+        target = Path(tempfile.mkdtemp(prefix="usbsanity-sample-")) / "MYDRIVE"
+        make_shortcut_worm_drive(target, label="MYDRIVE")
+        print(f"{C['dim']}built an infected sample drive at {target}{C['r']}\n")
+    elif args.path:
+        target = Path(args.path)
+    else:
+        print(f"{C['red']}give the drive's mount point, or --sample{C['r']}", file=sys.stderr)
+        return 1
+    if not target.is_dir():
+        print(f"{C['red']}not a directory: {target}{C['r']}", file=sys.stderr)
+        return 1
+
+    print(f"{C['dim']}scanning {target} ...{C['r']}")
+    result = scan_tree(target, label=target.name)
+    if not result.infection:
+        print(f"{C['grn']}no shortcut virus found on {target}{C['r']}")
+        if result.findings:
+            print(f"{C['dim']}(other findings exist -- see `usbsanity scanfs "
+                  f"{target}`; clean only removes the shortcut worm){C['r']}")
+        return 0
+
+    plan = plan_clean(target, result.infection)
+    qroot = Path(args.quarantine) if args.quarantine else default_quarantine_dir()
+    print(f"\n{C['red']}{C['bold']}USB shortcut virus found{C['r']}\n")
+    print(f"{C['bold']}Will move to quarantine{C['r']}  {C['dim']}({qroot}){C['r']}")
+    for item in plan.quarantine:
+        print(f"  {C['red']}-{C['r']} {item.path:<44} {C['dim']}{item.reason}{C['r']}")
+    for d in plan.remove_dirs:
+        print(f"  {C['red']}-{C['r']} {d + '/':<44} {C['dim']}removed if left empty{C['r']}")
+    if plan.keep:
+        print(f"\n{C['bold']}Will not touch{C['r']} (your files)")
+        for k in plan.keep:
+            print(f"  {C['grn']}+{C['r']} {k}/")
+    print()
+
+    if args.dry_run:
+        print(f"{C['dim']}dry run: nothing changed{C['r']}")
+        return 0
+    if not args.yes:
+        if not sys.stdin.isatty():
+            print(f"{C['yel']}not a terminal: re-run with --yes to clean{C['r']}")
+            return 1
+        if input("Clean this drive? [y/N] ").strip().lower() not in ("y", "yes"):
+            print("nothing changed")
+            return 0
+
+    outcome = apply_clean(target, plan, qroot)
+    logmod.audit("storage.cleaned", label=target.name, path=str(target),
+                 moved=len(outcome.moved), failed=len(outcome.failed),
+                 quarantine=outcome.quarantine,
+                 files=[m["original"] for m in outcome.moved],
+                 user=os.environ.get("SUDO_USER") or os.environ.get("USER"))
+    print(f"{C['grn']}moved {len(outcome.moved)} file(s) to {outcome.quarantine}{C['r']}")
+    for f in outcome.failed:
+        print(f"  {C['red']}failed{C['r']} {f['path']}: {f['error']}")
+    if outcome.unhide_supported:
+        print(f"{C['grn']}unhid {outcome.unhidden} file(s)/folder(s){C['r']}")
+    else:
+        print(textwrap.fill(
+            "This filesystem does not expose hidden/system flags to Linux. If "
+            "your files look missing on Windows, run once there (X = the drive "
+            "letter): attrib -h -s -r /s /d X:\\*  -- safe now the virus is gone.",
+            76, initial_indent="  ", subsequent_indent="  "))
+
+    after = scan_tree(target, label=target.name)
+    if after.infection:
+        print(f"\n{C['red']}still infected -- see `usbsanity scanfs {target}`{C['r']}")
+        return 2
+    print(f"\n{C['grn']}{C['bold']}drive is clean of the shortcut virus{C['r']}")
+    return 0 if outcome.ok else 2
 
 
 # -- M9: forensics ------------------------------------------------------------
@@ -1247,6 +1361,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("path", nargs="?", help="directory to scan")
     s.add_argument("--sample", action="store_true",
                    help="build and scan a synthetic malicious drive")
+    s.add_argument("--sample-worm", action="store_true",
+                   help="build and scan a drive infected by a USB shortcut virus")
     s.add_argument("--notify", action="store_true",
                    help="also send the desktop alert it would produce")
     s.set_defaults(func=cmd_scanfs)
@@ -1267,14 +1383,40 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("ui", help="on-screen UI: watch the daemon live and "
                        "allow/block held devices")
     s.add_argument("--follow", action="store_true",
-                   help="stay in the terminal instead of launching Quickshell")
+                   help="stay in the terminal instead of opening the window")
+    s.add_argument("--demo", action="store_true",
+                   help="open the window with sample alerts -- no daemon, no root")
+    s.add_argument("--theme", choices=["mocha", "macchiato", "frappe", "latte"],
+                   help="Catppuccin flavour (default: the last one you picked, else mocha)")
+    s.add_argument("--oled", action=argparse.BooleanOptionalAction, default=None,
+                   help="pure black backgrounds for OLED screens (dark flavours)")
     s.add_argument("--socket", help="path to the daemon's UI socket "
                    "(default: config socket_path)")
     s.add_argument("--allow", metavar="DEVPATH",
                    help="one-shot: tell the daemon to allow a held device")
     s.add_argument("--block", metavar="DEVPATH",
                    help="one-shot: tell the daemon to block a held device")
+    s.add_argument("--scan", metavar="DEVPATH",
+                   help="one-shot: tell the daemon to read a drive's files now")
+    s.add_argument("--clean", metavar="DEVPATH",
+                   help="one-shot: tell the daemon to remove a shortcut virus "
+                        "from a drive it blocked")
     s.set_defaults(func=cmd_ui)
+
+    s = sub.add_parser("clean", help="remove a USB shortcut virus from a mounted "
+                       "drive (quarantined, never deleted)")
+    s.add_argument("path", nargs="?", help="where the drive is mounted, e.g. "
+                   "/run/media/$USER/LABEL")
+    s.add_argument("--yes", "-y", action="store_true",
+                   help="do it without asking (default: show the plan, then ask)")
+    s.add_argument("--dry-run", action="store_true",
+                   help="only show what would be done")
+    s.add_argument("--quarantine", metavar="DIR",
+                   help="where removed files go (default: ~/.local/share/usbsanity/"
+                        "quarantine, or /var/lib/usbsanity/quarantine as root)")
+    s.add_argument("--sample", action="store_true",
+                   help="build a synthetic infected drive and clean that")
+    s.set_defaults(func=cmd_clean)
 
     s = sub.add_parser("unlock", help="emergency: re-open every USB controller")
     s.set_defaults(func=cmd_unlock)

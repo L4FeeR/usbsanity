@@ -12,8 +12,10 @@ deliberately lopsided:
 
   UI -> daemon   short commands, one JSON object per line:
                  {"cmd": "allow"|"block", "devpath": "4-2"} to decide a held
-                 device, {"cmd": "snapshot"} to ask for the current state
-                 again. Nothing else is accepted, and the server checks the
+                 device, {"cmd": "clean", "devpath": "4-2"} to remove a shortcut
+                 worm from a drive the scan blocked, {"cmd": "scan", "devpath":
+                 "4-2"} to read a drive's files now, {"cmd": "snapshot"} to ask
+                 for the current state again. Nothing else is accepted, and the server checks the
                  peer's uid before it acts on any of it.
 
 Newline-delimited JSON, not a framed binary protocol, because the payloads are
@@ -35,7 +37,9 @@ ERROR = "error"        # a command was refused, with a reason
 CMD_ALLOW = "allow"
 CMD_BLOCK = "block"
 CMD_SNAPSHOT = "snapshot"
-COMMANDS = frozenset({CMD_ALLOW, CMD_BLOCK, CMD_SNAPSHOT})
+CMD_CLEAN = "clean"
+CMD_SCAN = "scan"
+COMMANDS = frozenset({CMD_ALLOW, CMD_BLOCK, CMD_SNAPSHOT, CMD_CLEAN, CMD_SCAN})
 
 PROTOCOL_VERSION = 1
 # A command line longer than this is not a command we wrote; drop it unread
@@ -76,15 +80,24 @@ def _payload_dict(payload: Any) -> Any:
     return str(payload)
 
 
-def event(topic: str, payload: Any) -> dict[str, Any]:
-    """Wrap one bus event for the stream."""
-    return {"type": EVENT, "topic": topic, "payload": _payload_dict(payload)}
+def event(topic: str, payload: Any, ts: float | None = None) -> dict[str, Any]:
+    """Wrap one bus event for the stream. `ts` is when it happened, so a UI
+    that replays the backlog shows real times, not when it connected."""
+    msg = {"type": EVENT, "topic": topic, "payload": _payload_dict(payload)}
+    if ts is not None:
+        msg["ts"] = ts
+    return msg
 
 
-def snapshot(held: list[dict[str, Any]], recent: list[dict[str, Any]]) -> dict[str, Any]:
-    """The picture a UI gets the moment it connects: what is held now, and the
-    last few things that happened so a late-arriving UI is not blank."""
-    return {"type": SNAPSHOT, "held": held, "recent": recent}
+def snapshot(held: list[dict[str, Any]], recent: list[dict[str, Any]],
+             devices: list[dict[str, Any]] | None = None,
+             daemon: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The picture a UI gets the moment it connects: what is held now, every
+    device on the bus (`devices`, for the dashboard's inventory), how the
+    daemon is running, and the last few things that happened so a
+    late-arriving UI is not blank."""
+    return {"type": SNAPSHOT, "held": held, "recent": recent,
+            "devices": devices or [], "daemon": daemon or {}}
 
 
 def hello() -> dict[str, Any]:
@@ -109,6 +122,6 @@ def parse_command(line: str | bytes) -> dict[str, Any] | None:
     cmd = obj.get("cmd")
     if cmd not in COMMANDS:
         return None
-    if cmd in (CMD_ALLOW, CMD_BLOCK) and not obj.get("devpath"):
+    if cmd in (CMD_ALLOW, CMD_BLOCK, CMD_CLEAN, CMD_SCAN) and not obj.get("devpath"):
         return None
     return {"cmd": cmd, "devpath": obj.get("devpath", "")}

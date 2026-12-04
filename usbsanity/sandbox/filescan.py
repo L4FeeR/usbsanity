@@ -29,6 +29,7 @@ from ..core.models import Finding, Severity
 from .decoder import intent_findings
 from .deobfuscate import unwrap
 from .intel import extract_iocs
+from . import shortcuts as worm
 
 # Walking an untrusted filesystem is unbounded work by definition -- it is
 # the attacker who decides how many files there are. Every one of these is a
@@ -53,7 +54,8 @@ DOCUMENT_EXT = {".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
 
 TEXTLIKE_EXT = {".sh", ".bash", ".zsh", ".ps1", ".psm1", ".bat", ".cmd",
                 ".vbs", ".js", ".py", ".pl", ".rb", ".inf", ".ini", ".desktop",
-                ".conf", ".txt", ".lnk", ".url", ".service"}
+                ".conf", ".txt", ".url", ".service", ".vbe", ".jse", ".wsf",
+                ".hta"}
 
 # File magic -> what the bytes really are.
 MAGIC: tuple[tuple[bytes, str], ...] = (
@@ -69,6 +71,14 @@ MAGIC: tuple[tuple[bytes, str], ...] = (
 )
 # Which magic values contradict which declared extensions.
 EXECUTABLE_MAGIC = {"Windows executable", "Linux executable", "macOS executable"}
+
+# Binary extensions that legitimately hold executable code without being
+# "programs" a person runs: drivers, firmware, plugins, resources.
+CODE_CONTAINER_EXT = {".sys", ".efi", ".mui", ".ocx", ".ax", ".drv", ".node",
+                      ".pyd", ".so", ".tlb", ".mun", ".ime", ".acm", ".tsp",
+                      ".fon", ".rll", ".xll", ".wll", ".bpl", ".vst", ".vst3",
+                      ".aex", ".winmd", ".mod", ".ko", ".dylib", ".bundle", ".o",
+                      ".a", ".lib", ".obj", ".pdb", ".msp", ".mst", ".cab"}
 
 # Unicode that exists in a filename only to deceive the person reading it.
 RTLO = "‮"          # right-to-left override: "cod.exe" renders "exe.doc"
@@ -104,6 +114,9 @@ class ScanResult:
     notable: list[ScannedFile] = field(default_factory=list)
     findings: list[Finding] = field(default_factory=list)
     iocs: list = field(default_factory=list)
+    # What a shortcut-worm infection consists of, when there is one: see
+    # `shortcuts.check_drive`. This is what `disinfect` cleans, and nothing else.
+    infection: dict | None = None
 
     @property
     def score(self) -> int:
@@ -111,6 +124,7 @@ class ScanResult:
 
     def to_dict(self) -> dict:
         return {
+            "infection": self.infection,
             "files_scanned": self.files_scanned,
             "bytes_read": self.bytes_read,
             "truncated": self.truncated,
@@ -221,6 +235,21 @@ def _check_magic(entry: ScannedFile, name: str) -> list[Finding]:
                     f"is not something that happens by accident."),
             weight=45, attack=["T1036.008"],
         )]
+    # A Windows program named like data -- `u641590.dat` -- is a payload kept
+    # where nobody would double-click it, for a script to load later.
+    if (entry.magic == "Windows executable" and entry.suffix not in EXEC_EXT
+            and entry.suffix not in CODE_CONTAINER_EXT):
+        shown = entry.suffix or "an extensionless file"
+        return [Finding(
+            id="fs.disguised_executable",
+            title=f"{name} is a Windows executable posing as {shown}",
+            severity=Severity.HIGH,
+            detail=(f"The first bytes are a PE header but the name says "
+                    f"{shown}. Malware keeps its payload under a data "
+                    f"extension so it is never run by accident and never "
+                    f"scanned as a program, then loads it from a script."),
+            weight=30, attack=["T1036.008"],
+        )]
     return []
 
 
@@ -297,7 +326,7 @@ def _check_contents(name: str, text: str) -> tuple[list[Finding], list]:
 
 # -- the walk ---------------------------------------------------------------
 def scan_tree(root: str | Path, *, max_files: int = MAX_FILES,
-              max_total_read: int = MAX_TOTAL_READ) -> ScanResult:
+              max_total_read: int = MAX_TOTAL_READ, label: str = "") -> ScanResult:
     """Walk a mounted filesystem and report what is on it.
 
     Never follows symlinks: a link to `/etc` on an attacker's filesystem
@@ -309,6 +338,10 @@ def scan_tree(root: str | Path, *, max_files: int = MAX_FILES,
     seen_ids: set[str] = set()
     executables: list[str] = []
     documents = 0
+    # The shortcut worm is a property of the drive, not of one file: a
+    # shortcut is only a disguise relative to the folder beside it.
+    view = worm.DriveView(label=label)
+    lnk_entries: dict[str, ScannedFile] = {}
 
     def add(findings: list[Finding]) -> None:
         for finding in findings:
@@ -325,8 +358,15 @@ def scan_tree(root: str | Path, *, max_files: int = MAX_FILES,
             dirnames.clear()
             result.truncated = True
             continue
-        # Skip the recycle-bin style directories a drive uses to hide things,
-        # but note that they were there.
+        rel = "" if str(rel_dir) == "." else rel_dir.as_posix()
+        view.dirs[rel] = list(dirnames)
+        view.files[rel] = [n for n in filenames]
+        if rel == "":
+            for d in dirnames:
+                attrs = worm.fat_attributes(str(Path(dirpath) / d))
+                if attrs is not None and attrs & worm.ATTR_HIDDEN \
+                        and attrs & worm.ATTR_SYSTEM:
+                    view.hidden_dirs.append(d)
         for name in filenames:
             if result.files_scanned >= max_files:
                 result.truncated = True
@@ -358,7 +398,26 @@ def scan_tree(root: str | Path, *, max_files: int = MAX_FILES,
                 result.bytes_read += len(head)
             entry.magic = _identify(head)
             findings += _check_magic(entry, name)
+            if any(f.id == "fs.disguised_executable" for f in findings):
+                view.disguised_exec.append(entry.path)
 
+            if entry.suffix == ".lnk":
+                info = worm.parse_lnk(head)
+                if info is not None:
+                    view.shortcuts.append((entry.path, info))
+                    lnk_entries[entry.path] = entry
+                    entry.magic = "shortcut"
+                    entry.note = f"runs: {info.command[:120]}"
+                    # What the shortcut runs is a command line: judge it
+                    # with the same rules as a script or a typed payload.
+                    content_findings, iocs = _check_contents(name, info.command)
+                    findings += content_findings
+                    for ioc in iocs:
+                        if ioc not in result.iocs:
+                            result.iocs.append(ioc)
+
+            if name.lower() == "autorun.inf":
+                view.autorun.append(entry.path)
             if entry.suffix in TEXTLIKE_EXT or name.lower() == "autorun.inf":
                 text = _decode_text(head)
                 findings += _check_autorun(name, text)
@@ -368,6 +427,9 @@ def scan_tree(root: str | Path, *, max_files: int = MAX_FILES,
                 for ioc in iocs:
                     if ioc not in result.iocs:
                         result.iocs.append(ioc)
+                if entry.suffix in worm.SCRIPT_EXT:
+                    view.scripts.append((entry.path, text))
+                    findings += worm.check_script(entry.path, text)
 
             if entry.suffix in EXEC_EXT or entry.magic in EXECUTABLE_MAGIC:
                 executables.append(entry.path)
@@ -376,11 +438,19 @@ def scan_tree(root: str | Path, *, max_files: int = MAX_FILES,
 
             if findings:
                 entry.note = findings[0].title
-            if findings or entry.magic in EXECUTABLE_MAGIC:
+            if findings or entry.magic in EXECUTABLE_MAGIC or entry.path in lnk_entries:
                 result.notable.append(entry)
             add(findings)
         if result.files_scanned >= max_files:
             break
+
+    for path, info in view.shortcuts:
+        found = worm.check_shortcut(path, info, view)
+        if found:
+            lnk_entries[path].note = found[0].title
+        add(found)
+    add(worm.check_drive(view, result.findings))
+    result.infection = view.infection
 
     add(_check_shape(executables, documents, result.files_scanned))
     result.findings.sort(key=lambda f: (f.severity, f.weight), reverse=True)

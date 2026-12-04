@@ -2,8 +2,8 @@
 
 The socket can authorize hardware, so the tests pin down the two things that
 matter: the stream carries what the UI needs to show, and a command is acted
-on only when it comes from someone allowed to give it. The Quickshell
-front-end is QML and is not exercised here; everything it relies on is.
+on only when it comes from someone allowed to give it. The PyQt6
+window's logic is tested in test_ui.py; everything it relies on is here.
 """
 
 import os

@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=USBSanity
+GenericName=USB device guard
+Comment=Alerts for USB devices the USBSanity daemon blocks or holds
+Exec=usbsanity ui
+Icon=security-high
+Terminal=false
+Categories=System;Security;
+# Copy to ~/.config/autostart/ to start with your session; works on any
+# desktop that follows the XDG autostart spec (GNOME, KDE, XFCE, Cinnamon,
+# MATE, LXQt, and most Wayland compositors via their session).
+X-GNOME-Autostart-enabled=true

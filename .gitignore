@@ -5,3 +5,10 @@ build/
 dist/
 .venv/
 *.jsonl
+.pytest_cache/
+
+# personal terminal transcript, not project material
+/log
+
+# presentation decks stay local
+*.pptx

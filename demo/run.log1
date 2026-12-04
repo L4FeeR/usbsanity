@@ -1,0 +1,119 @@
+07:26:35 INFO     daemon  bus snapshot: 5 device(s) already connected
+07:26:35 INFO     daemon    1-1      13d3:52ba  Azurewave ASUS FHD webcam
+07:26:35 INFO     daemon    3-3      13d3:3602  MediaTek Inc. Wireless_Device
+07:26:35 INFO     daemon    3-4      0b05:19b6  ITE Tech. Inc. ITE Device(8910)
+07:26:35 INFO     daemon    5-1.1    0b05:1847  ASUS ROG STRIX IMPACT
+07:26:35 INFO     daemon    5-1.3    320f:5000  Evision RGB Keyboard
+07:26:35 INFO     interceptor.auth  trusting 6 pre-existing device(s)
+07:26:35 INFO     notify  desktop notifications -> l4feer
+07:26:35 INFO     interceptor.auth  gate closed on usb5 (was authorized_default=1)
+07:26:35 INFO     interceptor.auth  gate closed on usb6 (was authorized_default=1)
+07:26:35 INFO     interceptor.auth  gate closed on usb7 (was authorized_default=1)
+07:26:35 INFO     interceptor.auth  gate closed on usb8 (was authorized_default=1)
+07:26:35 INFO     interceptor.monitor  monitoring USB bus for device events
+07:26:35 INFO     daemon  USBSanity running in ENFORCING mode -- plug in a device to test
+07:26:45 INFO     interceptor.monitor  detected Xiaomi M2007J20CG [1234:5678] on 7-1 (authorized=False)
+07:26:45 INFO     profiler  profiled Xiaomi M2007J20CG: 1 config(s), 1 interface(s) -> Vendor Specific
+07:26:45 INFO     analyzer  assessed Xiaomi M2007J20CG: score 15/100, 1 finding(s) -> PROMPT
+07:26:45 INFO     policy  VERDICT PROMPT  Xiaomi M2007J20CG [1234:5678] on 7-1  score 15/100
+07:26:45 INFO     policy    risk score 15 is low but not clean; ask the user
+07:26:45 INFO     policy    interfaces: Vendor Specific
+07:26:45 INFO     policy      [LOW     ] +15  Every interface is vendor-specific
+07:26:45 WARNING  daemon    Xiaomi M2007J20CG held unauthorized: risk score 15 is low but not clean; ask the user
+07:26:45 WARNING  daemon    decide with: sudo usbsanity allow 7-1 [--remember]  |  sudo usbsanity block 7-1 [--remember]
+07:26:53 INFO     interceptor.monitor  removed Xiaomi M2007J20CG [1234:5678]
+07:26:53 INFO     policy  held device Xiaomi M2007J20CG was unplugged; no longer pending
+07:26:54 INFO     interceptor.monitor  detected Xiaomi M2007J20CG [046d:c319] on 7-1 (authorized=False)
+07:26:54 INFO     profiler  profiled Xiaomi M2007J20CG: 1 config(s), 4 interface(s) -> HID + Mass Storage + Vendor Specific
+07:26:54 WARNING  analyzer  assessed Xiaomi M2007J20CG: score 95/100, 3 finding(s) -> BLOCK
+07:26:54 WARNING  analyzer    [CRITICAL] Flash drive that can also type (+70)
+07:26:54 WARNING  analyzer    [MEDIUM] Declares 2 separate keyboard interfaces (+25)
+07:26:54 WARNING  policy  VERDICT BLOCK  Xiaomi M2007J20CG [046d:c319] on 7-1  score 95/100
+07:26:54 INFO     policy    risk score 95 is at or above the block threshold (70)
+07:26:54 INFO     policy    interfaces: HID + Mass Storage + Vendor Specific
+07:26:54 INFO     policy      [CRITICAL] +70  Flash drive that can also type
+07:26:54 INFO     policy      [MEDIUM  ] +25  Declares 2 separate keyboard interfaces
+07:26:54 INFO     policy      [INFO    ] +0   This device can type
+07:26:54 WARNING  daemon    BLOCKED and left unauthorized: risk score 95 is at or above the block threshold (70)
+07:26:54 WARNING  daemon    caging it anyway to record the payload
+07:26:54 WARNING  sandbox.hid  CAGE  Xiaomi M2007J20CG [046d:c319] on 7-1 -- letting it type into a dead end (already blocked; recording the payload only)
+
+── live from the cage ──
+07:26:54 INFO     interceptor.auth  authorized Xiaomi M2007J20CG (046d:c319)
+07:26:54 INFO     sandbox.hid    input node(s) event20, event21 appeared after 121.1 ms
+07:26:54 WARNING  sandbox.hid    grabbed 2 node(s); Xiaomi M2007J20CG is now typing into nothing
+[GUI+r][GUI+r]iexplore -07:27:06 WARNING  sandbox.hid    LIVE DETECTION after 12 keystroke(s) in 1064 ms: Typed at 2266 wpm
+07:27:06 WARNING  sandbox.hid  CAGE VERDICT BLOCK  Xiaomi M2007J20CG  score 65/100  (12 keys, 2266 wpm, cv 0.74, 11.5s)
+07:27:06 WARNING  sandbox.hid    payload: [GUI+r][GUI+r]iexplore -
+07:27:06 WARNING  sandbox.hid    written for: Windows
+07:27:06 WARNING  sandbox.hid      [CRITICAL] +40  Typed at 2266 wpm
+07:27:06 WARNING  sandbox.hid      [HIGH    ] +25  Opened the Windows Run dialog
+07:27:06 WARNING  interceptor.auth  BLOCKED Xiaomi M2007J20CG (046d:c319)
+07:27:06 INFO     sandbox.hid    full capture saved to /var/log/usbsanity/captures/20261009-072706-7-1.json
+07:27:06 WARNING  interceptor.auth  BLOCKED Xiaomi M2007J20CG (046d:c319)
+
+════════════════════════════════════════════════════════════════
+  CRITICAL · HID ATTACK BLOCKED
+════════════════════════════════════════════════════════════════
+
+  what it was trying to do
+    [GUI+r]  opens the Windows Run dialog
+    typed, never submitted: iexplore -
+
+  every key it sent  (12 keys, from event20)
+         time  key              code  held         produces
+    +  0.000s  KEY_R              19  GUI          [GUI+r]  
+    +  0.017s  KEY_R              19  GUI          [GUI+r]     17ms
+    +  1.028s  KEY_I              23  -            'i'   1011ms
+    +  1.032s  KEY_E              18  -            'e'      4ms
+    +  1.036s  KEY_X              45  -            'x'      4ms
+    +  1.040s  KEY_P              25  -            'p'      4ms
+    +  1.044s  KEY_L              38  -            'l'      4ms
+    +  1.048s  KEY_O              24  -            'o'      4ms
+    +  1.052s  KEY_R              19  -            'r'      4ms
+    +  1.056s  KEY_E              18  -            'e'      4ms
+    +  1.060s  KEY_SPACE          57  -            ' '      4ms
+    +  1.064s  KEY_MINUS          12  -            '-'      4ms
+
+Xiaomi M2007J20CG  (046d:c319 on 7-1)
+  BLOCK    score  65/100  #############
+  blocked on its descriptors before the cage opened; it then typed 12 keystroke(s), recorded below
+  12 keystrokes  ·  2266 wpm  ·  74% timing variation  ·  11.54s
+  keystrokes contained  ·  cut off mid-payload
+  already blocked on its descriptors; caged only to record the payload
+
+  what it typed  (12 keystrokes)
+    + 0.000s  [GUI+r]  ← opens the Windows Run dialog
+    + 0.017s  [GUI+r]  ← opens the Windows Run dialog
+    + 1.028s  iexplore -
+
+  written for Windows  ([GUI+r])
+
+    [critical] +40  Typed at 2266 wpm
+               ATT&CK: T1200
+    [high    ] +25  Opened the Windows Run dialog
+               ATT&CK: T1059
+
+  → BLOCKED. The device is cut off, and none of it reached the system.
+════════════════════════════════════════════════════════════════
+
+07:27:06 INFO     interceptor.monitor  removed Xiaomi M2007J20CG [046d:c319]
+07:27:08 INFO     interceptor.monitor  detected Xiaomi M2007J20CG [046d:c319] on 7-1 (authorized=False)
+07:27:08 INFO     profiler  profiled Xiaomi M2007J20CG: 1 config(s), 4 interface(s) -> HID + Mass Storage + Vendor Specific
+07:27:08 WARNING  analyzer  assessed Xiaomi M2007J20CG: score 95/100, 3 finding(s) -> BLOCK
+07:27:08 WARNING  analyzer    [CRITICAL] Flash drive that can also type (+70)
+07:27:08 WARNING  analyzer    [MEDIUM] Declares 2 separate keyboard interfaces (+25)
+07:27:08 WARNING  policy  VERDICT BLOCK  Xiaomi M2007J20CG [046d:c319] on 7-1  score 95/100
+07:27:08 INFO     policy    risk score 95 is at or above the block threshold (70)
+07:27:08 INFO     policy    interfaces: HID + Mass Storage + Vendor Specific
+07:27:08 INFO     policy      [CRITICAL] +70  Flash drive that can also type
+07:27:08 INFO     policy      [MEDIUM  ] +25  Declares 2 separate keyboard interfaces
+07:27:08 INFO     policy      [INFO    ] +0   This device can type
+07:27:08 WARNING  daemon    BLOCKED and left unauthorized: risk score 95 is at or above the block threshold (70)
+07:27:08 WARNING  daemon    caging it anyway to record the payload
+07:27:08 WARNING  sandbox.hid  CAGE  Xiaomi M2007J20CG [046d:c319] on 7-1 -- letting it type into a dead end (already blocked; recording the payload only)
+
+── live from the cage ──
+07:27:08 INFO     interceptor.auth  authorized Xiaomi M2007J20CG (046d:c319)
+07:27:08 INFO     sandbox.hid    input node(s) event20, event21 appeared after 129.5 ms
+07:27:08 WARNING  sandbox.hid    grabbed 2 node(s); Xiaomi M2007J20CG is now typing into nothing

@@ -367,6 +367,13 @@ def describe(rec: dict[str, Any]) -> str:
         return (f"storage: {g('files')} file(s) on {where or 'no partitions'} -> "
                 f"{str(g('verdict')).upper()} {g('score')}/100"
                 f"{' -- error: ' + str(g('error')) if g('error') else ''}")
+    if e == "storage.clean_requested":
+        who = f" (uid {g('requested_by')})" if g("requested_by") is not None else ""
+        return f"clean requested from the UI{who}"
+    if e == "storage.cleaned":
+        err = f" -- {g('error')}" if g("error") else ""
+        return (f"shortcut virus removed: {g('moved')} file(s) quarantined"
+                f"{', ' + str(g('failed')) + ' failed' if g('failed') else ''}{err}")
     if e == "notify.sent":
         return f"desktop alert sent ({g('urgency')})"
     if e == "notify.digest":

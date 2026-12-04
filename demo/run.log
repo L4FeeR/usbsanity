@@ -1,0 +1,390 @@
+07:59:06 INFO     daemon  bus snapshot: 6 device(s) already connected
+07:59:06 INFO     daemon    1-1      13d3:52ba  Azurewave ASUS FHD webcam
+07:59:06 INFO     daemon    3-3      13d3:3602  MediaTek Inc. Wireless_Device
+07:59:06 INFO     daemon    3-4      0b05:19b6  ITE Tech. Inc. ITE Device(8910)
+07:59:06 INFO     daemon    5-1.1    0b05:1847  ASUS ROG STRIX IMPACT
+07:59:06 INFO     daemon    5-1.3    320f:5000  Evision RGB Keyboard
+07:59:06 INFO     daemon    7-1      18d1:4e11  Xiaomi M2007J20CG
+07:59:06 INFO     interceptor.auth  trusting 7 pre-existing device(s)
+07:59:06 INFO     notify  desktop notifications -> l4feer
+07:59:06 INFO     interceptor.auth  gate closed on usb5 (was authorized_default=1)
+07:59:06 INFO     interceptor.auth  gate closed on usb6 (was authorized_default=1)
+07:59:06 INFO     interceptor.auth  gate closed on usb7 (was authorized_default=1)
+07:59:06 INFO     interceptor.auth  gate closed on usb8 (was authorized_default=1)
+07:59:06 INFO     interceptor.monitor  monitoring USB bus for device events
+07:59:06 INFO     daemon  USBSanity running in ENFORCING mode -- plug in a device to test
+07:59:10 INFO     interceptor.monitor  removed Xiaomi M2007J20CG [18d1:4e11]
+07:59:24 INFO     interceptor.monitor  detected Xiaomi M2007J20CG [046d:c319] on 7-1 (authorized=False)
+07:59:24 INFO     profiler  profiled Xiaomi M2007J20CG: 1 config(s), 4 interface(s) -> HID + Mass Storage + Vendor Specific
+07:59:24 WARNING  analyzer  assessed Xiaomi M2007J20CG: score 95/100, 3 finding(s) -> BLOCK
+07:59:24 WARNING  analyzer    [CRITICAL] Flash drive that can also type (+70)
+07:59:24 WARNING  analyzer    [MEDIUM] Declares 2 separate keyboard interfaces (+25)
+07:59:24 WARNING  policy  VERDICT BLOCK  Xiaomi M2007J20CG [046d:c319] on 7-1  score 95/100
+07:59:24 INFO     policy    risk score 95 is at or above the block threshold (70)
+07:59:24 INFO     policy    interfaces: HID + Mass Storage + Vendor Specific
+07:59:24 INFO     policy      [CRITICAL] +70  Flash drive that can also type
+07:59:24 INFO     policy      [MEDIUM  ] +25  Declares 2 separate keyboard interfaces
+07:59:24 INFO     policy      [INFO    ] +0   This device can type
+07:59:24 WARNING  daemon    BLOCKED and left unauthorized: risk score 95 is at or above the block threshold (70)
+07:59:24 WARNING  daemon    caging it anyway to record the payload
+07:59:24 WARNING  sandbox.hid  CAGE  Xiaomi M2007J20CG [046d:c319] on 7-1 -- letting it type into a dead end (already blocked; recording the payload only)
+
+── live from the cage ──
+07:59:24 INFO     interceptor.auth  authorized Xiaomi M2007J20CG (046d:c319)
+07:59:24 INFO     sandbox.hid    input node(s) event20, event21 appeared after 103.5 ms
+07:59:24 WARNING  sandbox.hid    grabbed 2 node(s); Xiaomi M2007J20CG is now typing into nothing
+clecalrear[ENTER][ENTER]echoe c"hhoi d"hidclearaattctkck!"!"[ENTER]echo "hid[ENTER][ENTER]attck!"[ENTER]clecalrear[ENTER][ENTER]echoe c"hhoi d"hidclearaattctkck!"!"[ENTER]echo "hid[ENTER][ENTER]attck!"[ENTER]08:00:04 INFO     sandbox.hid    quiet for 15.0s -- ending capture
+08:00:04 WARNING  sandbox.hid  CAGE VERDICT BLOCK  Xiaomi M2007J20CG  score 0/100  (136 keys, 252 wpm, cv 2.80, 40.2s)
+08:00:04 WARNING  sandbox.hid    payload: clecalrear[ENTER] [ENTER] echoe c"hhoi d"hidclearaattctkck!"!"[ENTER] echo "hid[ENTER] [ENTER] attck!"[ENTER] clecalrear[ENTER] [ENTER] echoe c"hhoi d"hidclearaattctkck!"!"[ENTER] echo "hid[ENTER] [ENTER] attck!"[ENTER]
+08:00:04 WARNING  interceptor.auth  refusing to deauthorize trusted device Xiaomi M2007J20CG
+08:00:04 INFO     sandbox.hid    full capture saved to /var/log/usbsanity/captures/20261009-080004-7-1.json
+08:00:04 WARNING  interceptor.auth  refusing to deauthorize trusted device Xiaomi M2007J20CG
+
+════════════════════════════════════════════════════════════════
+  INFO · HID ATTACK BLOCKED
+════════════════════════════════════════════════════════════════
+
+  what it was trying to do
+    $ clecalrear
+    $ echoe c"hhoi d"hidclearaattctkck!"!"
+    $ echo "hid
+    $ attck!"
+
+  every key it sent  (136 keys, from event20)
+         time  key              code  held         produces
+    +  0.000s  KEY_C              46  -            'c'  
+    +  0.002s  KEY_L              38  -            'l'      2ms
+    +  0.004s  KEY_E              18  -            'e'      2ms
+    +  0.006s  KEY_C              46  -            'c'      2ms
+    +  0.009s  KEY_A              30  -            'a'      3ms
+    +  0.011s  KEY_L              38  -            'l'      2ms
+    +  0.013s  KEY_R              19  -            'r'      2ms
+    +  0.014s  KEY_E              18  -            'e'      1ms
+    +  0.017s  KEY_A              30  -            'a'      3ms
+    +  0.019s  KEY_R              19  -            'r'      2ms
+    +  0.442s  KEY_ENTER          28  -            [ENTER]    423ms
+    +  0.457s  KEY_ENTER          28  -            [ENTER]     15ms
+    +  0.880s  KEY_E              18  -            'e'    423ms
+    +  0.882s  KEY_C              46  -            'c'      2ms
+    +  0.884s  KEY_H              35  -            'h'      2ms
+    +  0.886s  KEY_O              24  -            'o'      2ms
+    +  0.888s  KEY_E              18  -            'e'      2ms
+    +  0.890s  KEY_SPACE          57  -            ' '      2ms
+    +  0.891s  KEY_C              46  -            'c'      1ms
+    +  0.894s  KEY_APOSTROPHE     40  SHIFT        '"'      3ms
+    +  0.895s  KEY_H              35  -            'h'      1ms
+    +  0.897s  KEY_H              35  -            'h'      2ms
+    +  0.900s  KEY_O              24  -            'o'      3ms
+    +  1.103s  KEY_I              23  -            'i'    203ms
+    +  1.105s  KEY_SPACE          57  -            ' '      2ms
+    +  1.108s  KEY_D              32  -            'd'      3ms
+    +  1.109s  KEY_APOSTROPHE     40  SHIFT        '"'      1ms
+    +  1.112s  KEY_H              35  -            'h'      3ms
+    +  1.114s  KEY_I              23  -            'i'      2ms
+    +  1.116s  KEY_D              32  -            'd'      2ms
+    +  1.118s  KEY_C              46  -            'c'      2ms
+    +  1.322s  KEY_L              38  -            'l'    204ms
+    +  1.324s  KEY_E              18  -            'e'      2ms
+    +  1.326s  KEY_A              30  -            'a'      2ms
+    +  1.530s  KEY_R              19  -            'r'    204ms
+    +  1.532s  KEY_A              30  -            'a'      2ms
+    +  1.534s  KEY_A              30  -            'a'      2ms
+    +  1.535s  KEY_T              20  -            't'      1ms
+    +  1.740s  KEY_T              20  -            't'    205ms
+    +  1.744s  KEY_C              46  -            'c'      4ms
+    +  1.745s  KEY_T              20  -            't'      1ms
+    +  1.748s  KEY_K              37  -            'k'      3ms
+    +  1.750s  KEY_C              46  -            'c'      2ms
+    +  1.752s  KEY_K              37  -            'k'      2ms
+    +  1.754s  KEY_1               2  SHIFT        '!'      2ms
+    +  1.756s  KEY_APOSTROPHE     40  SHIFT        '"'      2ms
+    +  1.757s  KEY_1               2  SHIFT        '!'      1ms
+    +  1.760s  KEY_APOSTROPHE     40  SHIFT        '"'      3ms
+    +  1.775s  KEY_ENTER          28  -            [ENTER]     15ms
+    +  2.590s  KEY_E              18  -            'e'    815ms
+    +  2.592s  KEY_C              46  -            'c'      2ms
+    +  2.594s  KEY_H              35  -            'h'      2ms
+    +  2.596s  KEY_O              24  -            'o'      2ms
+    +  2.598s  KEY_SPACE          57  -            ' '      2ms
+    +  2.600s  KEY_APOSTROPHE     40  SHIFT        '"'      2ms
+    +  2.602s  KEY_H              35  -            'h'      2ms
+    +  2.604s  KEY_I              23  -            'i'      2ms
+    +  2.606s  KEY_D              32  -            'd'      2ms
+    +  2.623s  KEY_ENTER          28  -            [ENTER]     17ms
+    +  2.641s  KEY_ENTER          28  -            [ENTER]     18ms
+    +  2.846s  KEY_A              30  -            'a'    205ms
+    +  2.848s  KEY_T              20  -            't'      2ms
+    +  2.850s  KEY_T              20  -            't'      2ms
+    +  2.852s  KEY_C              46  -            'c'      2ms
+    +  2.854s  KEY_K              37  -            'k'      2ms
+    +  2.856s  KEY_1               2  SHIFT        '!'      2ms
+    +  2.858s  KEY_APOSTROPHE     40  SHIFT        '"'      2ms
+    +  3.181s  KEY_ENTER          28  -            [ENTER]    323ms
+    +  6.959s  KEY_C              46  -            'c'   3778ms
+    +  6.961s  KEY_L              38  -            'l'      2ms
+    +  6.963s  KEY_E              18  -            'e'      2ms
+    +  6.965s  KEY_C              46  -            'c'      2ms
+    +  6.967s  KEY_A              30  -            'a'      2ms
+    +  6.969s  KEY_L              38  -            'l'      2ms
+    +  6.971s  KEY_R              19  -            'r'      2ms
+    +  6.972s  KEY_E              18  -            'e'      1ms
+    +  6.975s  KEY_A              30  -            'a'      3ms
+    +  6.977s  KEY_R              19  -            'r'      2ms
+    +  7.402s  KEY_ENTER          28  -            [ENTER]    425ms
+    +  7.422s  KEY_ENTER          28  -            [ENTER]     20ms
+    +  7.863s  KEY_E              18  -            'e'    441ms
+    +  7.865s  KEY_C              46  -            'c'      2ms
+    +  7.867s  KEY_H              35  -            'h'      2ms
+    +  7.869s  KEY_O              24  -            'o'      2ms
+    +  7.871s  KEY_E              18  -            'e'      2ms
+    +  7.873s  KEY_SPACE          57  -            ' '      2ms
+    +  7.874s  KEY_C              46  -            'c'      1ms
+    +  7.877s  KEY_APOSTROPHE     40  SHIFT        '"'      3ms
+    +  7.878s  KEY_H              35  -            'h'      1ms
+    +  7.880s  KEY_H              35  -            'h'      2ms
+    +  7.883s  KEY_O              24  -            'o'      3ms
+    +  8.087s  KEY_I              23  -            'i'    204ms
+    +  8.089s  KEY_SPACE          57  -            ' '      2ms
+    +  8.092s  KEY_D              32  -            'd'      3ms
+    +  8.093s  KEY_APOSTROPHE     40  SHIFT        '"'      1ms
+    +  8.096s  KEY_H              35  -            'h'      3ms
+    +  8.098s  KEY_I              23  -            'i'      2ms
+    +  8.100s  KEY_D              32  -            'd'      2ms
+    +  8.102s  KEY_C              46  -            'c'      2ms
+    +  8.309s  KEY_L              38  -            'l'    207ms
+    +  8.311s  KEY_E              18  -            'e'      2ms
+    +  8.313s  KEY_A              30  -            'a'      2ms
+    +  8.517s  KEY_R              19  -            'r'    204ms
+    +  8.519s  KEY_A              30  -            'a'      2ms
+    +  8.521s  KEY_A              30  -            'a'      2ms
+    +  8.522s  KEY_T              20  -            't'      1ms
+    +  8.727s  KEY_T              20  -            't'    205ms
+    +  8.731s  KEY_C              46  -            'c'      4ms
+    +  8.732s  KEY_T              20  -            't'      1ms
+    +  8.735s  KEY_K              37  -            'k'      3ms
+    +  8.737s  KEY_C              46  -            'c'      2ms
+    +  8.739s  KEY_K              37  -            'k'      2ms
+    +  8.741s  KEY_1               2  SHIFT        '!'      2ms
+    +  8.743s  KEY_APOSTROPHE     40  SHIFT        '"'      2ms
+    +  8.744s  KEY_1               2  SHIFT        '!'      1ms
+    +  8.747s  KEY_APOSTROPHE     40  SHIFT        '"'      3ms
+    +  8.765s  KEY_ENTER          28  -            [ENTER]     18ms
+    +  9.579s  KEY_E              18  -            'e'    814ms
+    +  9.581s  KEY_C              46  -            'c'      2ms
+    +  9.583s  KEY_H              35  -            'h'      2ms
+    +  9.585s  KEY_O              24  -            'o'      2ms
+    +  9.587s  KEY_SPACE          57  -            ' '      2ms
+    +  9.589s  KEY_APOSTROPHE     40  SHIFT        '"'      2ms
+    +  9.591s  KEY_H              35  -            'h'      2ms
+    +  9.593s  KEY_I              23  -            'i'      2ms
+    +  9.595s  KEY_D              32  -            'd'      2ms
+    +  9.613s  KEY_ENTER          28  -            [ENTER]     18ms
+    +  9.631s  KEY_ENTER          28  -            [ENTER]     18ms
+    +  9.836s  KEY_A              30  -            'a'    205ms
+    +  9.838s  KEY_T              20  -            't'      2ms
+    +  9.840s  KEY_T              20  -            't'      2ms
+    +  9.842s  KEY_C              46  -            'c'      2ms
+    +  9.844s  KEY_K              37  -            'k'      2ms
+    +  9.846s  KEY_1               2  SHIFT        '!'      2ms
+    +  9.848s  KEY_APOSTROPHE     40  SHIFT        '"'      2ms
+    + 10.167s  KEY_ENTER          28  -            [ENTER]    319ms
+
+Xiaomi M2007J20CG  (046d:c319 on 7-1)
+  BLOCK    score   0/100  
+  blocked on its descriptors before the cage opened; it then typed 136 keystroke(s), recorded below
+  136 keystrokes  ·  252 wpm  ·  280% timing variation  ·  40.17s
+  keystrokes contained
+  already blocked on its descriptors; caged only to record the payload
+
+  what it typed  (136 keystrokes)
+    + 0.000s  clecalrear
+    + 0.442s  [ENTER]  ← executes the line
+    + 0.457s  [ENTER]  ← executes the line
+    + 0.880s  echoe c"hhoi d"hidclearaattctkck!"!"
+    + 1.775s  [ENTER]  ← executes the line
+    + 2.590s  echo "hid
+    + 2.623s  [ENTER]  ← executes the line
+    + 2.641s  [ENTER]  ← executes the line
+    + 2.846s  attck!"
+    + 3.181s  [ENTER]  ← executes the line
+    + 6.959s  clecalrear
+    + 7.402s  [ENTER]  ← executes the line
+    + 7.422s  [ENTER]  ← executes the line
+    + 7.863s  echoe c"hhoi d"hidclearaattctkck!"!"
+    + 8.765s  [ENTER]  ← executes the line
+    + 9.579s  echo "hid
+    + 9.613s  [ENTER]  ← executes the line
+    + 9.631s  [ENTER]  ← executes the line
+    + 9.836s  attck!"
+    +10.167s  [ENTER]  ← executes the line
+
+  → BLOCKED. The device is cut off, and none of it reached the system.
+════════════════════════════════════════════════════════════════
+
+08:00:06 INFO     interceptor.monitor  removed Xiaomi M2007J20CG [046d:c319]
+08:00:06 INFO     interceptor.auth  forgot startup trust for /sys/devices/pci0000:00/0000:00:08.3/0000:67:00.4/usb7/7-1 (device removed)
+08:00:07 INFO     interceptor.monitor  detected Xiaomi M2007J20CG [0525:a4a9] on 7-1 (authorized=False)
+08:00:07 INFO     profiler  profiled Xiaomi M2007J20CG: 1 config(s), 6 interface(s) -> Miscellaneous + CDC-Data + HID + Mass Storage + Vendor Specific
+08:00:07 WARNING  analyzer  assessed Xiaomi M2007J20CG: score 100/100, 5 finding(s) -> BLOCK
+08:00:07 WARNING  analyzer    [CRITICAL] Flash drive that can also type (+70)
+08:00:07 WARNING  analyzer    [HIGH] Network adapter combined with: HID, Mass Storage, Miscellaneous, Vendor Specific (+45)
+08:00:07 WARNING  analyzer    [HIGH] Identifies as a Linux USB gadget (+40)
+08:00:07 WARNING  analyzer    [MEDIUM] Declares 2 separate keyboard interfaces (+25)
+08:00:07 WARNING  policy  VERDICT BLOCK  Xiaomi M2007J20CG [0525:a4a9] on 7-1  score 100/100
+08:00:07 INFO     policy    risk score 100 is at or above the block threshold (70)
+08:00:07 INFO     policy    interfaces: Miscellaneous + CDC-Data + HID + Mass Storage + Vendor Specific
+08:00:07 INFO     policy      [CRITICAL] +70  Flash drive that can also type
+08:00:07 INFO     policy      [HIGH    ] +45  Network adapter combined with: HID, Mass Storage, Miscellaneous, Vendor Specific
+08:00:07 INFO     policy      [HIGH    ] +40  Identifies as a Linux USB gadget
+08:00:07 INFO     policy      [MEDIUM  ] +25  Declares 2 separate keyboard interfaces
+08:00:07 INFO     policy      [INFO    ] +0   This device can type
+08:00:07 WARNING  daemon    BLOCKED and left unauthorized: risk score 100 is at or above the block threshold (70)
+08:00:07 WARNING  daemon    caging it anyway to record the payload
+08:00:07 WARNING  sandbox.hid  CAGE  Xiaomi M2007J20CG [0525:a4a9] on 7-1 -- letting it type into a dead end (already blocked; recording the payload only)
+
+── live from the cage ──
+08:00:07 INFO     interceptor.auth  authorized Xiaomi M2007J20CG (0525:a4a9)
+08:00:07 INFO     sandbox.hid    input node(s) event20, event21 appeared after 275.9 ms
+08:00:07 WARNING  sandbox.hid    grabbed 2 node(s); Xiaomi M2007J20CG is now typing into nothing
+clearclearc[ENTER]l[ENTER]earclearechoe c"hho i"dhida[ENTER]ttckattck[ENTER]echo !"h!"idecho "hidattckattc[ENTER]k![ENTER]"!"[ENTER][ENTER]08:00:42 INFO     sandbox.hid    device left mid-capture: [Errno 19] No such device
+08:00:42 WARNING  sandbox.hid  CAGE VERDICT BLOCK  Xiaomi M2007J20CG  score 0/100  (91 keys, 228 wpm, cv 2.51, 34.4s)
+08:00:42 WARNING  sandbox.hid    payload: clearclearc[ENTER] l[ENTER] earclearechoe c"hho i"dhida[ENTER] ttckattck[ENTER] echo !"h!"idecho "hidattckattc[ENTER] k![ENTER] "!"[ENTER] [ENTER]
+08:00:42 WARNING  interceptor.auth  BLOCKED Xiaomi M2007J20CG (0525:a4a9)
+08:00:42 INFO     interceptor.monitor  removed Xiaomi M2007J20CG [0525:a4a9]
+08:00:42 INFO     sandbox.hid    full capture saved to /var/log/usbsanity/captures/20261009-080042-7-1.json
+08:00:42 INFO     interceptor.auth  Xiaomi M2007J20CG is already disconnected
+
+════════════════════════════════════════════════════════════════
+  INFO · HID ATTACK BLOCKED
+════════════════════════════════════════════════════════════════
+
+  what it was trying to do
+    $ clearclearc
+    $ l
+    $ earclearechoe c"hho i"dhida
+    $ ttckattck
+    $ echo !"h!"idecho "hidattckattc
+    $ k!
+    $ "!"
+
+  every key it sent  (91 keys, from event20)
+         time  key              code  held         produces
+    +  0.000s  KEY_C              46  -            'c'  
+    +  0.205s  KEY_L              38  -            'l'    205ms
+    +  0.207s  KEY_E              18  -            'e'      2ms
+    +  0.209s  KEY_A              30  -            'a'      2ms
+    +  0.211s  KEY_R              19  -            'r'      2ms
+    +  0.213s  KEY_C              46  -            'c'      2ms
+    +  0.215s  KEY_L              38  -            'l'      2ms
+    +  0.217s  KEY_E              18  -            'e'      2ms
+    +  0.219s  KEY_A              30  -            'a'      2ms
+    +  0.221s  KEY_R              19  -            'r'      2ms
+    +  1.089s  KEY_C              46  -            'c'    868ms
+    +  1.118s  KEY_ENTER          28  -            [ENTER]     29ms
+    +  1.121s  KEY_L              38  -            'l'      3ms
+    +  1.137s  KEY_ENTER          28  -            [ENTER]     16ms
+    +  1.140s  KEY_E              18  -            'e'      3ms
+    +  1.142s  KEY_A              30  -            'a'      2ms
+    +  1.144s  KEY_R              19  -            'r'      2ms
+    +  1.146s  KEY_C              46  -            'c'      2ms
+    +  1.354s  KEY_L              38  -            'l'    208ms
+    +  1.356s  KEY_E              18  -            'e'      2ms
+    +  1.773s  KEY_A              30  -            'a'    417ms
+    +  1.775s  KEY_R              19  -            'r'      2ms
+    +  1.777s  KEY_E              18  -            'e'      2ms
+    +  1.779s  KEY_C              46  -            'c'      2ms
+    +  1.781s  KEY_H              35  -            'h'      2ms
+    +  1.783s  KEY_O              24  -            'o'      2ms
+    +  1.785s  KEY_E              18  -            'e'      2ms
+    +  1.787s  KEY_SPACE          57  -            ' '      2ms
+    +  1.788s  KEY_C              46  -            'c'      1ms
+    +  1.791s  KEY_APOSTROPHE     40  SHIFT        '"'      3ms
+    +  1.792s  KEY_H              35  -            'h'      1ms
+    +  1.795s  KEY_H              35  -            'h'      3ms
+    +  1.796s  KEY_O              24  -            'o'      1ms
+    +  1.799s  KEY_SPACE          57  -            ' '      3ms
+    +  2.009s  KEY_I              23  -            'i'    210ms
+    +  2.012s  KEY_APOSTROPHE     40  SHIFT        '"'      3ms
+    +  2.013s  KEY_D              32  -            'd'      1ms
+    +  2.016s  KEY_H              35  -            'h'      3ms
+    +  2.018s  KEY_I              23  -            'i'      2ms
+    +  2.020s  KEY_D              32  -            'd'      2ms
+    +  2.432s  KEY_A              30  -            'a'    412ms
+    +  2.456s  KEY_ENTER          28  -            [ENTER]     24ms
+    +  2.459s  KEY_T              20  -            't'      3ms
+    +  2.461s  KEY_T              20  -            't'      2ms
+    +  2.463s  KEY_C              46  -            'c'      2ms
+    +  2.465s  KEY_K              37  -            'k'      2ms
+    +  2.466s  KEY_A              30  -            'a'      1ms
+    +  2.469s  KEY_T              20  -            't'      3ms
+    +  2.471s  KEY_T              20  -            't'      2ms
+    +  2.473s  KEY_C              46  -            'c'      2ms
+    +  2.475s  KEY_K              37  -            'k'      2ms
+    +  2.714s  KEY_ENTER          28  -            [ENTER]    239ms
+    +  2.717s  KEY_E              18  -            'e'      3ms
+    +  2.719s  KEY_C              46  -            'c'      2ms
+    +  2.721s  KEY_H              35  -            'h'      2ms
+    +  2.723s  KEY_O              24  -            'o'      2ms
+    +  2.725s  KEY_SPACE          57  -            ' '      2ms
+    +  2.726s  KEY_1               2  SHIFT        '!'      1ms
+    +  2.729s  KEY_APOSTROPHE     40  SHIFT        '"'      3ms
+    +  2.938s  KEY_H              35  -            'h'    209ms
+    +  2.939s  KEY_1               2  SHIFT        '!'      1ms
+    +  2.942s  KEY_APOSTROPHE     40  SHIFT        '"'      3ms
+    +  2.943s  KEY_I              23  -            'i'      1ms
+    +  2.946s  KEY_D              32  -            'd'      3ms
+    +  3.254s  KEY_E              18  -            'e'    308ms
+    +  3.256s  KEY_C              46  -            'c'      2ms
+    +  3.258s  KEY_H              35  -            'h'      2ms
+    +  3.260s  KEY_O              24  -            'o'      2ms
+    +  3.571s  KEY_SPACE          57  -            ' '    311ms
+    +  3.778s  KEY_APOSTROPHE     40  SHIFT        '"'    207ms
+    +  3.780s  KEY_H              35  -            'h'      2ms
+    +  3.782s  KEY_I              23  -            'i'      2ms
+    +  3.784s  KEY_D              32  -            'd'      2ms
+    +  3.786s  KEY_A              30  -            'a'      2ms
+    +  3.788s  KEY_T              20  -            't'      2ms
+    +  3.790s  KEY_T              20  -            't'      2ms
+    +  3.792s  KEY_C              46  -            'c'      2ms
+    +  3.794s  KEY_K              37  -            'k'      2ms
+    +  4.001s  KEY_A              30  -            'a'    207ms
+    +  4.003s  KEY_T              20  -            't'      2ms
+    +  4.005s  KEY_T              20  -            't'      2ms
+    +  4.007s  KEY_C              46  -            'c'      2ms
+    +  4.030s  KEY_ENTER          28  -            [ENTER]     23ms
+    +  4.033s  KEY_K              37  -            'k'      3ms
+    +  4.035s  KEY_1               2  SHIFT        '!'      2ms
+    +  4.056s  KEY_ENTER          28  -            [ENTER]     21ms
+    +  4.058s  KEY_APOSTROPHE     40  SHIFT        '"'      2ms
+    +  4.364s  KEY_1               2  SHIFT        '!'    306ms
+    +  4.366s  KEY_APOSTROPHE     40  SHIFT        '"'      2ms
+    +  4.706s  KEY_ENTER          28  -            [ENTER]    340ms
+    +  4.731s  KEY_ENTER          28  -            [ENTER]     25ms
+
+Xiaomi M2007J20CG  (0525:a4a9 on 7-1)
+  BLOCK    score   0/100  
+  blocked on its descriptors before the cage opened; it then typed 91 keystroke(s), recorded below
+  91 keystrokes  ·  228 wpm  ·  251% timing variation  ·  34.43s
+  keystrokes contained
+  already blocked on its descriptors; caged only to record the payload
+
+  what it typed  (91 keystrokes)
+    + 0.000s  clearclearc
+    + 1.118s  [ENTER]  ← executes the line
+    + 1.121s  l
+    + 1.137s  [ENTER]  ← executes the line
+    + 1.140s  earclearechoe c"hho i"dhida
+    + 2.456s  [ENTER]  ← executes the line
+    + 2.459s  ttckattck
+    + 2.714s  [ENTER]  ← executes the line
+    + 2.717s  echo !"h!"idecho "hidattckattc
+    + 4.030s  [ENTER]  ← executes the line
+    + 4.033s  k!
+    + 4.056s  [ENTER]  ← executes the line
+    + 4.058s  "!"
+    + 4.706s  [ENTER]  ← executes the line
+    + 4.731s  [ENTER]  ← executes the line
+
+  → BLOCKED. The device is cut off, and none of it reached the system.
+════════════════════════════════════════════════════════════════
+

@@ -34,6 +34,9 @@ class Topic:
 
     POLICY_DECISION = "policy.decision"    # M7 -> allow/block applied
     USER_COMMAND = "user.command"          # M8 -> operator clicked something
+    USER_CLEAN = "user.clean"              # M8 -> operator asked to clean a drive
+    USER_SCAN = "user.scan"                # M8 -> operator asked to read a drive now
+    STORAGE_CLEANED = "sandbox.cleaned"    # M6 -> worm quarantined off a drive
 
 
 @dataclass(slots=True)

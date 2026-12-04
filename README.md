@@ -41,7 +41,7 @@ populate during enumeration, before the authorization check. See M2.
 | M5 | `sandbox.decoder` — deobfuscation, IOCs, target inference | done |
 | M6 | `sandbox.storage` — namespaced read-only mount + content scan | done |
 | M7 | `policy` — allow / block / quarantine / prompt, device pinning | done |
-| M8 | `ui` — Quickshell alert overlay + payload replay | done |
+| M8 | `ui` — PyQt6 dashboard (overview, device details, activity), tray, terminal mode | done |
 | M9 | `forensics` — incident timeline and report export | done |
 | — | `notify` — desktop alerts via the session notification daemon | done |
 
@@ -53,8 +53,18 @@ hardware present at all.
 ## Install
 
 ```sh
-sudo pacman -S python-pyudev python-evdev
+# Arch
+sudo pacman -S python-pyudev python-evdev python-pyqt6
+# Debian / Ubuntu
+sudo apt install python3-pyudev python3-evdev python3-pyqt6
+# Fedora
+sudo dnf install python3-pyudev python3-evdev python3-pyqt6
+# or anywhere, with pip (the [ui] extra pulls in PyQt6)
+pip install '.[ui]'
 ```
+
+PyQt6 is only needed for the on-screen window. The daemon never uses it, and
+without it `usbsanity ui` shows the same alerts in the terminal.
 
 ## Usage
 
@@ -86,6 +96,9 @@ sudo python3 -m usbsanity cage 4-2 --live
 
 # What is on the drive? Scan a synthetic malicious one, no hardware needed.
 python3 -m usbsanity scanfs --sample
+python3 -m usbsanity scanfs --sample-worm   # a USB shortcut-virus infection
+python3 -m usbsanity clean /run/media/$USER/LABEL   # remove it (asks first)
+python3 -m usbsanity clean --sample                 # try it on a fake infection
 python3 -m usbsanity scanfs ~/some/directory
 
 # Mount a real connected drive read-only, in isolation, and read it.
@@ -277,6 +290,94 @@ malicious drive's descriptors are indistinguishable from an ordinary one's —
 the same problem the keystroke cage exists for, one layer up — so a clean risk
 score is not grounds to skip reading it.
 
+### Drives your desktop mounts (`scan_mounted`)
+
+`inspect_storage` (our own read-only mount in a sandbox) is off by default,
+because mounting runs kernel filesystem code over attacker-chosen bytes. But in
+observe-only mode, or for a drive let through without it, your desktop mounts
+the drive anyway. So USBSanity watches for that mount for as long as the
+drive stays plugged in (`mounted_wait_seconds = 0`; KDE, for one, mounts a
+drive only when you open it) and reads the files **through it** the moment it
+appears. That adds no kernel
+exposure, since the driver has already run. It is how a shortcut virus on an
+ordinary-looking flash drive gets noticed and shown in the app. **Clean virus**
+then works through the same mount, in observe-only mode too. Turn it off with
+`scan_mounted = false`.
+
+To check a drive without opening it, press **Scan drive** on its page in the
+window (or `usbsanity ui --scan 4-2`). The daemon then reads it right away: through
+the desktop's mount if there is one, otherwise with its own read-only, sandboxed
+mount. That second case is the `inspect_storage` scan, run because you asked
+for it.
+
+### The USB shortcut virus
+
+The commonest real-world USB infection gets its own detector
+(`sandbox/shortcuts.py`). The worm moves your files into a hidden folder,
+puts a `.lnk` with the same name and a folder icon in the drive's root, and
+makes that shortcut run a script from a stash of generated names
+(`u953724.vbs`). The script opens the real folder so the click seems to
+work, and meanwhile installs the payload on the PC: in the case this was
+built from, it added Defender exclusions and copied a DLL kept as
+`u641590.dat` into System32, then ran it with `rundll32`.
+
+Each step is reported as a fact, with no signature database:
+
+| Finding | What it means |
+|---|---|
+| `fs.shortcut_virus_lnk` | a shortcut named after a folder beside it (or the volume label, or with a folder icon) that runs `wscript`/`cmd`/`rundll32`/... |
+| `fs.lnk_padded_arguments`, `fs.lnk_hidden_window` | the command is pushed out of the Properties box with whitespace; it runs minimised |
+| `fs.worm_stash` | several `u123456.ext`-style names in one directory, scripts among them |
+| `fs.disguised_executable` | a Windows PE named `.dat`, `.bin`, or with no extension (drivers and `.efi` excepted) |
+| `fs.payload_install` | a script that finds itself on the drive and copies into System32 / runs `rundll32` / `regsvr32 /s` |
+| `fs.decoy_folder` | a script that also opens a drive folder in Explorer as cover |
+| `fs.hidden_system_folder` | a root folder with hidden+system set (read via the vfat ioctl; exFAT and NTFS don't expose it on Linux) |
+
+When these line up, the drive gets one headline, **`fs.shortcut_worm`**. It
+names the launcher, the stash and the payload, says which folder your files
+were moved into, and gives the clean-up steps. It still fires after an
+antivirus has deleted the `.lnk` but left the stash, which is the usual
+state of a "cleaned" stick.
+
+`.lnk` files are parsed per [MS-SHLLINK] (LinkInfo, StringData, shell
+items, environment-variable blocks). Every offset is bounds-checked, and the
+tests feed it truncated and mutated shortcuts. What a shortcut runs then goes
+through the same intent rules as a typed payload.
+
+### Cleaning it: the "Clean virus" button
+
+A drive the scan finds infected gets a **Clean virus** button on its alert
+card in the USBSanity window. The same thing is available from the terminal:
+`usbsanity ui --clean 9-2` asks the daemon, and `usbsanity clean <mountpoint>`
+cleans a drive you have mounted yourself (no root needed).
+
+What it removes is exactly what the scan pinned down: the launcher
+shortcuts, the generated-name files in the stash, payloads disguised as data,
+and autorun.inf. **Your files are never touched.** Nothing is deleted
+outright. Each file is copied into a quarantine folder
+(`/var/lib/usbsanity/quarantine/` for the daemon,
+`~/.local/share/usbsanity/quarantine/` for `clean`), hashed and verified,
+and listed in a `manifest.json`. Only then is the original removed. The
+copies are read-only and end in `.quarantine`. On FAT32 the hidden/system
+flags are cleared too, which is what `attrib -h -s -r /s /d` does. On exFAT
+and NTFS Linux cannot see those flags, so the result tells you to run
+`attrib` once on Windows (safe once the virus is gone).
+
+The daemon is careful about the button:
+
+- It only cleans a drive whose **last scan found a shortcut worm**. The
+  button cannot be used to get an arbitrary device mounted read-write.
+- It refuses in observe-only mode, accepts the command only from root or the
+  socket's owner (like allow/block), and runs one clean per drive at a time.
+- The drive is mounted read-write **inside a throwaway mount namespace**
+  with `nosuid,nodev,noexec`, the same containment as the read-only scan.
+  Symlinks and paths that leave the drive are refused.
+- Afterwards it rescans with the normal read-only scan, and the policy engine
+  decides on what is actually there now. A clean drive is let through and
+  its card disappears; anything else stays blocked.
+- `storage.clean_requested` and `storage.cleaned` go into the audit trail,
+  so cleanings show up in `usbsanity timeline` and incident reports.
+
 ### The caveat, and it is bigger than M4's
 
 Mounting a filesystem runs kernel filesystem code over bytes an attacker
@@ -333,6 +434,68 @@ fine" is not something anyone can know about hardware an attacker can buy.
 
 Held devices are listed by `usbsanity pending`. Rule-made decisions do not
 pop up a notification: you already made them.
+
+## The on-screen window (M8)
+
+`usbsanity ui` opens a desktop app with three pages, styled with
+**Catppuccin**:
+
+- **Dashboard**: live tiles (connected devices, waiting for you, blocked
+  now, threats stopped this session), the devices that need you with their
+  **Allow / Block** or **Clean virus** buttons, and a live activity feed.
+- **Devices**: every device on the bus, including those already plugged in
+  when the daemon started, in a sortable, filterable table. Select one to see
+  everything USBSanity knows about it, in tabs:
+  - **Overview**: vendor, product, IDs, serial, port, USB version, speed,
+    power, firmware, kernel authorization, first and last seen, fingerprint.
+  - **Interfaces**: every interface descriptor the device declares.
+  - **Security**: the risk score, the decision, and every finding from
+    every stage, with severity, points and ATT&CK ids. Click one to see why it
+    was raised.
+  - **Sandbox**: what the keystroke cage recorded (the payload as typed, what
+    was hidden inside it, which shortcuts it hit and what they do on your
+    machine) or what the drive scan found (suspicious files, indicators, the
+    shortcut virus).
+  - **History**: that device's own timeline.
+- **Activity**: the full event log, filterable by severity and text.
+
+A tray icon in the colour of the worst alert keeps it running when the window
+is closed, and you get a notification when a device needs you while the window
+is hidden. It replaced the earlier Quickshell panel, so it runs on any distro
+(X11 or Wayland).
+
+```sh
+usbsanity ui                 # the window (run as yourself, not sudo)
+usbsanity ui --demo          # sample alerts, no daemon, no root: try it now
+usbsanity ui --theme latte   # mocha (default) | macchiato | frappe | latte
+usbsanity ui --oled          # pure black backgrounds (dark flavours)
+usbsanity ui --follow        # the same stream in the terminal
+usbsanity ui --allow 4-2     # one-shot commands, e.g. from a keybinding
+usbsanity ui --clean 7-3
+```
+
+**Themes.** The theme picker at the bottom of the sidebar switches live
+between the four Catppuccin flavours: Mocha (the default), Macchiato and
+Frappé are dark, Latte is light. **OLED black** next to it makes the dark
+flavours' backgrounds pure `#000000`, which suits OLED screens. Your choice is
+remembered in `~/.config/usbsanity/ui.conf`. Every colour in the window comes
+from the active palette (`ui/themes.py`, official Catppuccin values), so
+status colours stay consistent in every flavour.
+
+To start it with your session, copy `packaging/usbsanity-ui.desktop` to
+`~/.config/autostart/`.
+
+The window talks to the root daemon over its Unix socket (`socket_path`,
+default `/run/usbsanity/usbsanity.sock`), in newline-delimited JSON. On
+connect the daemon sends a snapshot containing its live device inventory,
+how it is running, and the recent backlog. Every event after that carries a
+timestamp. The window reconnects by itself when the daemon restarts. Commands are honoured only from root
+and the socket's owner, checked by `SO_PEERCRED`. Everything on a card is
+chosen by whoever built the device, so labels are forced to plain text and
+tooltips are escaped: a device named `<img src=...>` shows exactly that,
+literally. What the window shows is decided in plain Python (`ui/state.py`,
+`ui/registry.py`) and tested without a display; the widgets are tested
+headless.
 
 ## Desktop alerts
 
@@ -408,6 +571,13 @@ nudge the score.
 ## Safety
 
 Two failure modes would make this tool worse than useless. Both are guarded:
+
+- **The machine's own hardware.** Devices on ports the platform marks as built
+  in (sysfs `removable` = `fixed`: a laptop's keyboard, webcam and radios) are
+  always allowed (`trust_internal`). A built-in keyboard that re-enumerates
+  after suspend therefore never arrives as a stranger to be held. A plugged-in
+  device cannot fake this, because the attribute describes the port, not the
+  device.
 
 - **Locking you out.** If your only keyboard is USB and USBSanity deauthorizes
   it, the machine is unusable. Every device already plugged in when the daemon

@@ -8,6 +8,7 @@ policy engine publishes.
 import atexit
 import signal
 import threading
+import time
 from pathlib import Path
 from types import FrameType
 
@@ -17,6 +18,7 @@ from .core.log import audit, get_logger
 from .core.models import Decision, UsbDevice, Verdict
 from .analyzer import Analyzer
 from .interceptor import Authorizer, DeviceMonitor, is_authorized, require_root
+from .inventory import Inventory
 from .ipc import EventServer
 from .notify import Notifier
 from .notify.desktop import find_sessions
@@ -68,6 +70,15 @@ class Daemon:
         self.bus.subscribe(Topic.POLICY_DECISION, self._execute)
         self.bus.subscribe(Topic.DEVICE_REMOVED, self._on_removed)
 
+        # "Clean virus" (M6 + M8): drives whose scan found a shortcut worm,
+        # by port, so the UI's button can name one. Only these can be cleaned.
+        self._infected: dict[str, UsbDevice] = {}
+        self._cleaning: set[str] = set()
+        self._infected_lock = threading.Lock()
+        self.bus.subscribe(Topic.SANDBOX_STORAGE, self._on_storage)
+        self.bus.subscribe(Topic.USER_CLEAN, self._on_clean)
+        self.bus.subscribe(Topic.USER_SCAN, self._on_scan)
+
         # The desktop alert path. It is deliberately the last subscriber and
         # entirely one-way: it reads assessments and tells the user, and no
         # decision anywhere in the pipeline waits on it.
@@ -75,14 +86,21 @@ class Daemon:
                                  enforcing=config.interceptor.enforce)
 
         # M8. The on-screen UI's bridge: streams every event to a connected
-        # Quickshell (or terminal) UI and feeds its allow/block clicks back in
+        # PyQt6 (or terminal) UI and feeds its allow/block clicks back in
         # as USER_COMMAND, which the policy engine above already handles. Like
         # the notifier it is advisory -- the pipeline never waits on it -- and
         # it is built here but only started once we know who to open it for.
+        # What is on the bus now, for the UI's dashboard and device tab.
+        self.inventory = Inventory(self.bus, is_authorized=is_authorized)
+        self.inventory.register()
+        self.started = time.time()
+
         self.ipc: EventServer | None = None
         if config.ipc.enabled:
             self.ipc = EventServer(self.bus, socket_path=config.socket_path,
-                                   snapshot=self.policy.pending)
+                                   snapshot=self.policy.pending,
+                                   devices=self.inventory.snapshot,
+                                   daemon_info=self.info)
 
     # -- lifecycle ---------------------------------------------------------
     def start(self) -> None:
@@ -93,6 +111,7 @@ class Daemon:
         log.info("bus snapshot: %d device(s) already connected", len(existing))
         for dev in existing:
             log.info("  %-8s %s  %s", dev.devpath, dev.vid_pid, dev.label)
+        self.inventory.seed(existing)
 
         if self.config.interceptor.trust_preexisting:
             self.authorizer.trust_preexisting()
@@ -135,6 +154,15 @@ class Daemon:
         log.info("USBSanity running in %s mode -- plug in a device to test", mode)
         audit("daemon.started", mode=mode)
 
+    def info(self) -> dict:
+        """How the daemon is running, for the UI's status line."""
+        from . import __version__
+        return {"version": __version__,
+                "mode": "enforce" if self.config.interceptor.enforce else "observe",
+                "started": self.started,
+                "buses": list(self.config.interceptor.buses) or ["all"],
+                "pending": len(self.policy.pending())}
+
     def run(self) -> None:
         self.start()
         try:
@@ -170,6 +198,93 @@ class Daemon:
         # Trust from startup belongs to the device that was in the port, not
         # the port. Once it leaves, whatever is plugged in next is a stranger.
         self.authorizer.forget(event.payload.syspath)
+        with self._infected_lock:
+            self._infected.pop(event.payload.devpath, None)
+
+    def _scan_when_mounted(self, dev: UsbDevice, d: Decision) -> None:
+        """A drive that reaches the session unscanned -- observe-only mode, or
+        let through without `inspect_storage` -- has its files read once the
+        desktop mounts it. Keyboards are the cage's business, not this."""
+        cfg = self.config.sandbox
+        if not (cfg.enabled and cfg.scan_mounted and dev.has_storage
+                and not dev.has_keyboard):
+            return
+        if d.verdict not in (Verdict.ALLOW, Verdict.INSPECT):
+            return
+        if d.enforced and d.verdict is Verdict.INSPECT:
+            return                     # the sandboxed scan is already on it
+        log.info("  will read its files as soon as it is mounted (open it, or "
+                 "press Scan drive in the window)")
+        self.storage.watch_mounted_async(dev)
+
+    # -- cleaning a drive ------------------------------------------------------
+    def _on_storage(self, event: Event) -> None:
+        report = event.payload
+        dev = report.device
+        with self._infected_lock:
+            self._cleaning.discard(dev.devpath)
+            if getattr(report, "cleanable", False):
+                self._infected[dev.devpath] = dev
+            else:
+                self._infected.pop(dev.devpath, None)
+
+    def _on_scan(self, event: Event) -> None:
+        """The UI asked to read a drive's files now.
+
+        Through the desktop's mount if there is one; otherwise our own
+        read-only mount in a throwaway namespace -- the `inspect_storage`
+        scan, run because the person explicitly asked for it. Drives only:
+        a keyboard is the cage's business.
+        """
+        cmd = event.payload or {}
+        devpath = cmd.get("devpath", "")
+        dev = self.inventory.device(devpath)
+        if dev is None or not dev.has_storage or dev.has_keyboard:
+            log.warning("scan %s refused: no storage device on that port", devpath)
+            return
+        log.info("UI (uid=%s) asked to scan %s now", cmd.get("uid"), dev.label)
+        from .sandbox.storage import mounted_partitions
+        mounts = mounted_partitions(dev)
+        if mounts:
+            def run() -> None:
+                self.bus.publish(Topic.SANDBOX_STORAGE,
+                                 self.storage.scan_mounted(dev, mounts))
+            threading.Thread(target=run, daemon=True,
+                             name=f"usbsanity-scan-{devpath}").start()
+        else:
+            self.storage.inspect_async(dev)
+
+    def _on_clean(self, event: Event) -> None:
+        """The UI asked to remove a shortcut worm from a drive.
+
+        Refused unless the drive's last scan found one: the button is an
+        answer to a specific finding, not a way to get any device mounted
+        read-write. Refused too in observe-only mode, where the daemon never
+        touches a device.
+        """
+        cmd = event.payload or {}
+        devpath = cmd.get("devpath", "")
+        with self._infected_lock:
+            dev = self._infected.get(devpath)
+            if dev is None:
+                log.warning("clean %s refused: no infected drive on that port", devpath)
+                return
+        # In observe-only mode the daemon never mounts or authorizes anything
+        # itself -- but a drive the desktop has mounted can be cleaned right
+        # there, and the person asked for it.
+        from .sandbox.storage import mounted_partitions
+        if not self.config.interceptor.enforce and not mounted_partitions(dev):
+            log.warning("clean %s refused: observe-only mode only cleans a drive "
+                        "the desktop has mounted", devpath)
+            return
+        with self._infected_lock:
+            if devpath in self._cleaning:
+                log.info("clean %s already running", devpath)
+                return
+            self._cleaning.add(devpath)
+        from .sandbox.disinfect import default_quarantine_dir
+        self.storage.clean_async(dev, default_quarantine_dir(),
+                                 requested_by=cmd.get("uid"))
 
     def _execute(self, event: Event) -> None:
         """Carry out one policy decision. No judgement happens here: M7 has
@@ -183,6 +298,7 @@ class Daemon:
                        else f"usb{dev.busnum} is not a guarded bus "
                             f"(interceptor.buses)")
                 log.info("  %s: device left as the kernel found it", why)
+                self._scan_when_mounted(dev, d)
             return
 
         if d.verdict is Verdict.ALLOW:
@@ -192,6 +308,8 @@ class Daemon:
             elif d.source == "rule":
                 log.info("  %s", d.reason)
             self.authorizer.authorize(dev)
+            if d.stage == "arrival":
+                self._scan_when_mounted(dev, d)
             return
 
         if d.verdict is Verdict.BLOCK:

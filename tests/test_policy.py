@@ -336,3 +336,54 @@ class TestMonitorResilience:
 
         monitor = DeviceMonitor(EventBus())
         monitor._on_uevent(Boom())  # must swallow, not raise
+
+
+# -- the machine's own hardware ------------------------------------------------
+class TestInternalDevices:
+    """Blocking mode must never hold the built-in keyboard -- e.g. when it
+    re-enumerates after suspend and arrives as a stranger on a guarded bus."""
+
+    def test_internal_keyboard_is_allowed_not_caged(self, config):
+        engine, _, _ = make_engine(config)
+        kb = S.normal_keyboard()
+        kb.removable = "fixed"
+        d = engine.decide_arrival(analyze(kb))
+        assert d.verdict is Verdict.ALLOW and d.source == "internal"
+
+    def test_even_over_an_analyzer_block(self, config):
+        engine, _, _ = make_engine(config)
+        odd = S.badusb_flash_drive()
+        odd.removable = "fixed"                      # wired inside: not a dropped stick
+        assert engine.decide_arrival(analyze(odd)).verdict is Verdict.ALLOW
+
+    def test_an_explicit_block_rule_still_wins(self, config):
+        engine, _, _ = make_engine(config)
+        kb = S.normal_keyboard()
+        kb.removable = "fixed"
+        engine.store.add(Rule.for_model(kb.vid_pid, BLOCK))
+        assert engine.decide_arrival(analyze(kb)).verdict is Verdict.BLOCK
+
+    def test_removable_ports_get_no_pass(self, config):
+        engine, _, _ = make_engine(config)
+        for removable in ("removable", "unknown", ""):
+            kb = S.normal_keyboard()
+            kb.removable = removable
+            d = engine.decide_arrival(analyze(kb))
+            assert d.source != "internal" and d.verdict is not Verdict.ALLOW, removable
+
+    def test_switch_off(self, config):
+        config.interceptor.trust_internal = False
+        engine, _, _ = make_engine(config)
+        kb = S.normal_keyboard()
+        kb.removable = "fixed"
+        assert engine.decide_arrival(analyze(kb)).source != "internal"
+
+    def test_read_from_sysfs(self, tmp_path):
+        from usbsanity.interceptor.monitor import basic_device
+        dev = tmp_path / "3-4"
+        dev.mkdir()
+        for name, value in {"idVendor": "0b05", "idProduct": "19b6", "busnum": "3",
+                            "devnum": "4", "removable": "fixed"}.items():
+            (dev / name).write_text(value + "\n")
+        d = basic_device(dev)
+        assert d.removable == "fixed" and d.internal

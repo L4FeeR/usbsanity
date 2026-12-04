@@ -138,7 +138,7 @@ That is why **Module 4 is the most important module left**.
 | M5 | payload decoder | Turn recorded keystrokes back into readable commands | ✅ done |
 | M6 | storage scan | Safely inspect the files on a pendrive | ✅ done |
 | M7 | policy | Remember user decisions; allow-list trusted devices | ✅ done |
-| M8 | UI (Quickshell) | The on-screen alert and the payload replay | ✅ done |
+| M8 | UI (PyQt6) | The on-screen alert window, tray icon and payload replay | ✅ done |
 | M9 | forensics | Save a timeline and export an incident report | ✅ done |
 
 All ten modules are built. M9 reads the JSON audit log back into incidents
@@ -162,7 +162,7 @@ on any device, enriched with the host's own keybindings where they can be read
 (Hyprland, GNOME, KDE, sway, i3) — so a payload that drives *your* terminal
 shortcut is shown as such. This is annotation only; it never changes a score.
 
-Current size: about **9,900 lines** of code and **256 tests**, all passing.
+Current size: about **13,500 lines** of code and **345 tests**, all passing.
 
 ---
 
@@ -200,18 +200,54 @@ For pendrives: mount the drive read-only in an isolated area, look for
 suspicious files (autorun files, hidden executables, fake file extensions), then
 report before the user ever opens it.
 
+
+**Added: USB shortcut-virus detection.** Built from a real infected stick (a
+`sysvolume/` stash of `u######.vbs/.bat/.dat`: the VBS relaunched itself as
+admin, the batch file added Defender exclusions and installed a DLL disguised
+as `.dat` into System32). The scanner now parses `.lnk` shortcuts, spots
+folder look-alike launchers, generated-name stashes, PE files posing as data,
+payload installers and decoy scripts. It gives one headline saying where
+the user's files went and how to clean the drive. Try it with
+`usbsanity scanfs --sample-worm`.
+
+**Added: "Clean virus" button.** Infected drives get a Clean button on the
+alert window (and `usbsanity clean <mountpoint>` / `ui --clean` in the
+terminal). It quarantines only the worm's files, with a SHA-256 manifest and
+nothing deleted before it has been copied and verified, leaves the user's
+files alone, mounts read-write only inside a private namespace, then rescans
+and lets the policy engine release the drive if it comes back clean.
 ### M7 — Policy
 
 Remember decisions. "This is my keyboard, always allow it." This is also what
 fixes the false positive on your Realtek adapter — you confirm it once and it is
 never questioned again.
 
-### M8 — Quickshell interface
+### M8 — On-screen window (PyQt6)
 
 A full-screen alert on your desktop the moment a dangerous device is plugged in,
 showing the risk score, the reasons, and a replay of what the device typed.
 Plus allow/block buttons.
 
+
+**Moved to PyQt6.** The Quickshell panel only ran where Quickshell is
+packaged. `usbsanity ui` is now a PyQt6 window with a tray icon, which runs on
+any distro (X11 or Wayland). It has the same cards, Allow / Block, and the Clean
+virus button, reconnects to the daemon on its own, and has `--demo` to try it
+without root.
+
+**Then made a full dashboard.** The window is now a standard desktop app
+that follows the system theme. It has a **Dashboard** (live tiles, needs
+attention, activity feed), **Devices** (the whole bus in a table, and per device:
+Overview, Interfaces, Security findings, Sandbox results, History) and
+**Activity** (filterable log). The daemon now keeps a live inventory, including
+devices plugged in before it started, and sends it to the UI, and every event
+carries a timestamp.
+
+**Then restyled with Catppuccin.** The window now uses a modern design: rounded
+cards, pill-shaped tabs, drawn icons and coloured action buttons. It has a live
+theme picker for all four Catppuccin flavours (Mocha by default, plus Macchiato,
+Frappé and Latte) and an **OLED black** switch, remembered between launches
+(`--theme` / `--oled` on the command line).
 ### M9 — Forensics ✅
 
 An event timeline saved to disk and an exportable incident report — useful
@@ -266,7 +302,7 @@ python3 -m usbsanity report 3 -o incident.md
 2. ~~**M4, the keystroke cage**~~ — done
 3. ~~**M5, the payload decoder**~~ — done
 4. ~~**M7, policy**~~ — done
-5. ~~**M8, the Quickshell interface**~~ — done (M6 was already built too)
+5. ~~**M8, the on-screen interface**~~ — done (M6 was already built too); later moved from Quickshell to PyQt6 so it runs on every distro
 6. ~~**M9, forensics**~~ — done. All modules complete.
 
 M4 and M5 together are what turn this from "a tool that blocks suspicious USB

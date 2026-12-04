@@ -1,8 +1,8 @@
 """The UI's end of the bridge: connect, read the event stream, send commands.
 
-Small on purpose. The Quickshell front-end talks to the socket directly; this
-exists for the terminal UI (`usbsanity ui --follow`), for scripts, and for the
-tests, which all want the same three verbs: iterate events, allow, block.
+Small on purpose: the PyQt6 window (`usbsanity ui`), the terminal UI
+(`usbsanity ui --follow`), scripts and the tests all want the same few verbs:
+iterate events, allow, block, clean.
 """
 
 import socket
@@ -79,6 +79,12 @@ class EventClient:
 
     def block(self, devpath: str) -> None:
         self._send(P.command(P.CMD_BLOCK, devpath))
+
+    def clean(self, devpath: str) -> None:
+        self._send(P.command(P.CMD_CLEAN, devpath))
+
+    def scan(self, devpath: str) -> None:
+        self._send(P.command(P.CMD_SCAN, devpath))
 
     def request_snapshot(self) -> None:
         self._send(P.command(P.CMD_SNAPSHOT))

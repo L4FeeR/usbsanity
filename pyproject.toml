@@ -5,6 +5,11 @@ description = "Analyse USB devices before the kernel is allowed to trust them"
 requires-python = ">=3.11"
 dependencies = ["pyudev>=0.24", "evdev>=1.6"]
 
+[project.optional-dependencies]
+# The on-screen window (`usbsanity ui`). Optional: the daemon never needs it,
+# and without it `usbsanity ui` follows in the terminal instead.
+ui = ["PyQt6>=6.4"]
+
 [project.scripts]
 usbsanity = "usbsanity.cli:main"
 

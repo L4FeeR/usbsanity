@@ -5,6 +5,10 @@ log_level = "INFO"
 socket_path = "/run/usbsanity/usbsanity.sock"
 
 [interceptor]
+# Always allow devices on ports the laptop marks as built in (its own keyboard,
+# webcam, Wi-Fi/Bluetooth). Keeps blocking mode from ever holding the built-in
+# keyboard after suspend. A plugged-in device cannot fake this.
+trust_internal = true
 # false = watch and report but never block. Start here.
 # true  = close the kernel gate; new devices arrive unauthorized.
 enforce = false
@@ -69,6 +73,14 @@ cage_blocked_hid = false
 # uses -- but it cannot remove it. Not mounting is the only way to avoid it
 # entirely, so the choice is yours to make explicitly.
 inspect_storage = false
+
+# Scan the files of a drive once your desktop has mounted it -- in observe-only
+# mode, and for drives let through without inspect_storage. No extra kernel
+# exposure: the desktop already mounted it; this only reads files through that
+# mount. This is what catches a USB shortcut virus on an ordinary flash drive.
+scan_mounted = true
+# 0 = keep watching until it is unplugged (KDE mounts only when you open it)
+mounted_wait_seconds = 0
 
 # How long to wait after authorizing for /dev/sdX to appear.
 storage_wait_seconds = 8.0

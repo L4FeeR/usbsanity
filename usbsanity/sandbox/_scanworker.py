@@ -13,6 +13,7 @@ by exposing it to the session is not sandboxing at all.
 """
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -24,28 +25,94 @@ import tempfile
 #   noexec   nothing on it runs, even by accident
 #   noatime  do not write to the drive merely by reading it
 MOUNT_OPTIONS = "ro,nosuid,nodev,noexec,noatime"
+# Cleaning has to write, so only `ro` goes. Everything that stops the drive
+# from acting on this machine -- setuid, device nodes, execution -- stays.
+CLEAN_MOUNT_OPTIONS = "rw,nosuid,nodev,noexec,noatime"
+
+
+def _check_node(node: str) -> str | None:
+    """A block device path, never something `mount` could read as an option."""
+    if not node.startswith("/dev/") or "\x00" in node:
+        return f"refusing {node!r}: not a /dev block device path"
+    return None
+
+
+def _mount(node: str, fstype: str, options: str, prefix: str) -> tuple[str | None, str]:
+    """(mountpoint, "") on success, (None, error) otherwise. The `--` ends
+    option parsing, so even a path that slipped past the check is a path."""
+    bad = _check_node(node)
+    if bad:
+        return None, bad
+    mountpoint = tempfile.mkdtemp(prefix=prefix)
+    proc = subprocess.run(["mount", "-t", fstype, "-o", options, "--", node, mountpoint],
+                          capture_output=True, text=True)
+    if proc.returncode != 0:
+        os.rmdir(mountpoint)
+        return None, f"mount failed: {proc.stderr.strip()[:200]}"
+    return mountpoint, ""
 
 
 def mount_and_scan(node: str, fstype: str) -> dict:
     from .filescan import scan_tree
 
-    mountpoint = tempfile.mkdtemp(prefix="usbsanity-")
-    cmd = ["mount", "-t", fstype, "-o", MOUNT_OPTIONS, node, mountpoint]
-    proc = subprocess.run(cmd, capture_output=True, text=True)
-    if proc.returncode != 0:
-        return {"error": f"mount failed: {proc.stderr.strip()[:200]}"}
+    mountpoint, err = _mount(node, fstype, MOUNT_OPTIONS, "usbsanity-")
+    if mountpoint is None:
+        return {"error": err}
 
     try:
-        result = scan_tree(mountpoint)
+        # The volume label is what a shortcut worm names its decoy after.
+        label = subprocess.run(["blkid", "-o", "value", "-s", "LABEL", node],
+                               capture_output=True, text=True).stdout.strip()
+        result = scan_tree(mountpoint, label=label)
         return {"ok": True, **result.to_dict()}
     finally:
         subprocess.run(["umount", "-l", mountpoint],
                        capture_output=True, text=True)
+        try:
+            os.rmdir(mountpoint)       # empty once unmounted; /tmp is shared
+        except OSError:
+            pass
+
+
+def mount_and_clean(node: str, fstype: str, quarantine: str, device: dict) -> dict:
+    """Scan, and if a shortcut worm is there, quarantine it. One partition."""
+    from .disinfect import apply_clean, plan_clean
+    from .filescan import scan_tree
+
+    mountpoint, err = _mount(node, fstype, CLEAN_MOUNT_OPTIONS, "usbsanity-clean-")
+    if mountpoint is None:
+        return {"error": err}
+    try:
+        label = subprocess.run(["blkid", "-o", "value", "-s", "LABEL", node],
+                               capture_output=True, text=True).stdout.strip()
+        result = scan_tree(mountpoint, label=label)
+        if not result.infection:
+            return {"ok": True, "infected": False}
+        plan = plan_clean(mountpoint, result.infection)
+        outcome = apply_clean(mountpoint, plan, quarantine, device=device)
+        return {"infected": True, "plan": plan.to_dict(), **outcome.to_dict()}
+    finally:
+        # Not lazy: the writes must reach the stick before anyone pulls it.
+        if subprocess.run(["umount", mountpoint], capture_output=True).returncode:
+            subprocess.run(["umount", "-l", mountpoint], capture_output=True)
+        try:
+            os.rmdir(mountpoint)       # empty once unmounted; /tmp is shared
+        except OSError:
+            pass
 
 
 def main(argv: list[str]) -> int:
+    if argv[:1] == ["--clean"] and len(argv) in (4, 5):
+        try:
+            device = json.loads(argv[4]) if len(argv) == 5 else {}
+            payload = mount_and_clean(argv[1], argv[2], argv[3], device)
+        except Exception as exc:                  # never hang the parent
+            payload = {"error": f"{type(exc).__name__}: {exc}"}
+        print(json.dumps(payload, default=str))
+        return 0
     if len(argv) != 2:
-        print(json.dumps({"error": "usage: _scanworker <node> <fstype>"}))
+        print(json.dumps({"error": "usage: _scanworker <node> <fstype> | "
+                                   "--clean <node> <fstype> <quarantine> [device]"}))
         return 2
     try:
         payload = mount_and_scan(argv[0], argv[1])

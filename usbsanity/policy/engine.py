@@ -89,6 +89,12 @@ class PolicyEngine:
             return decision(Verdict.BLOCK, f"blocked by rule {rule.id}: "
                             f"{rule.describe()}", source="rule")
 
+        if dev.internal and self.config.interceptor.trust_internal:
+            # Before the analyzer's verdict on purpose: blocking or caging the
+            # machine's own keyboard is the lockout this tool must never cause.
+            return decision(Verdict.ALLOW, "built into this machine (internal port)",
+                            source="internal")
+
         if assessment.verdict is Verdict.BLOCK:
             reason = assessment.reason
             if rule is not None:
